@@ -8,7 +8,7 @@ public class ShopSpawner : MonoBehaviour
     [SerializeField] private Transform rightHandAttachPoint;
     [SerializeField] private XRDirectInteractor rightHandInteracter;
                   
-    public void SpawnInFrontOfCam(GameObject prefab, float value)
+    public void SpawnInFrontOfCam(GameObject prefab, float value, int optionIndex = -1)
     {
         if(prefab == null)
         {
@@ -17,7 +17,7 @@ public class ShopSpawner : MonoBehaviour
         }
 
         GameObject spawned = InstantiateInFront(prefab);
-        ApplyValue(spawned, value);
+        ApplyValue(spawned, value, optionIndex);
     }
 
 
@@ -30,11 +30,11 @@ public class ShopSpawner : MonoBehaviour
         return Instantiate(prefab, spawnPos, spawnRot);
     }
 
-    private void ApplyValue(GameObject prefab, float value)
+    private void ApplyValue(GameObject prefab, float value, int optionIndex)
     {
         if (prefab == null) return;
         CircuitComponent comp = prefab.GetComponent<CircuitComponent>();
-        if (comp != null) comp.SetValue(value);
+        if (comp != null) comp.SetValue(value, optionIndex);
     }
 
 }

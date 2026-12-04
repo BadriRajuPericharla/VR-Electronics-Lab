@@ -22,6 +22,7 @@ public class BreadboardManager : MonoBehaviour
     {
         InitializeAllRegions();
         InitilizeHoles();
+        Cursor.lockState = CursorLockMode.Locked;
     }
 
     private void InitializeAllRegions()

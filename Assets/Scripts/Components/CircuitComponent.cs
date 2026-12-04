@@ -13,6 +13,14 @@ public abstract class CircuitComponent : MonoBehaviour
     public abstract void ResetState();
     public abstract void SetValue(float value);
 
+    // Components that need more than a single number (for example an LED that
+    // also needs a colour) can override this. The default keeps the old
+    // behaviour for every other component.
+    public virtual void SetValue(float value, int optionIndex)
+    {
+        SetValue(value);
+    }
+
     public bool IsFullyConnected()
     {
         foreach(ComponentLeg leg in legs)
