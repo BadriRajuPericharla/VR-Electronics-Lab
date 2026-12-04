@@ -717,7 +717,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -0.000045776367, y: 0.00010681152}
+  m_AnchoredPosition: {x: -0.000045776367, y: 0.000076293945}
   m_SizeDelta: {x: 390.1, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &220928607
@@ -1554,7 +1554,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -7.150055, y: 0.00012207031}
+  m_AnchoredPosition: {x: -7.150055, y: 0.00018310547}
   m_SizeDelta: {x: 100, y: 100}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &418965308
@@ -1572,10 +1572,10 @@ MonoBehaviour:
   m_Padding:
     m_Left: 0
     m_Right: 0
-    m_Top: 0
+    m_Top: -178
     m_Bottom: 0
   m_ChildAlignment: 1
-  m_Spacing: 10
+  m_Spacing: 30
   m_ChildForceExpandWidth: 1
   m_ChildForceExpandHeight: 1
   m_ChildControlWidth: 0
@@ -2883,7 +2883,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &724393380
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2899,13 +2899,15 @@ MonoBehaviour:
   batteryPrefab: {fileID: 1851039201705366317, guid: 35297716dde54404e8c3e66383af91ad, type: 3}
   resistorPrefab: {fileID: 4581958263775013027, guid: 5b43c0748f5f1ac4b87483fdcd7154a9, type: 3}
   ledPrefab: {fileID: 4195602565661099513, guid: d02636245348ab44aaaef6e4d4c64e99, type: 3}
+  jumperWirePrefab: {fileID: 0}
   batteryVoltage: 5
   resistance: 220
   ledForwardVoltage: 2
   ledColor: 1
-  spacing: 0.15
-  distanceFromCamera: 0.6
+  startColumn: 6
+  batteryLocalOffset: {x: -0.4, y: 0.1, z: 0}
   disableInteraction: 1
+  makePhysicsKinematic: 1
   autoRunOnStart: 1
   autoCreateSolver: 1
 --- !u!4 &724393381
@@ -3006,7 +3008,7 @@ MonoBehaviour:
   m_HandleRect: {fileID: 916628813}
   m_Direction: 3
   m_Value: 0
-  m_Size: 1
+  m_Size: 0.99999326
   m_NumberOfSteps: 0
   m_OnValueChanged:
     m_PersistentCalls:
@@ -4562,8 +4564,8 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 1242208125}
   m_HandleRect: {fileID: 0}
   m_Direction: 2
-  m_Value: 0
-  m_Size: 1
+  m_Value: 1
+  m_Size: 0.9999868
   m_NumberOfSteps: 0
   m_OnValueChanged:
     m_PersistentCalls:
@@ -4639,7 +4641,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 7.100006, y: -192.49985}
+  m_AnchoredPosition: {x: 7.100006, y: -192.50008}
   m_SizeDelta: {x: 385, y: 614.4}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1285173791
@@ -6335,6 +6337,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   breadboardManager: {fileID: 552354697}
+  simulationStepRate: 50
 --- !u!4 &1777786869
 Transform:
   m_ObjectHideFlags: 0
@@ -7576,7 +7579,7 @@ MonoBehaviour:
   m_HandleRect: {fileID: 0}
   m_Direction: 2
   m_Value: 0
-  m_Size: 1
+  m_Size: 0.99999213
   m_NumberOfSteps: 0
   m_OnValueChanged:
     m_PersistentCalls:

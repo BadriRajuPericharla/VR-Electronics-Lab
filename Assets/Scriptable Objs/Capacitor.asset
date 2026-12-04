@@ -14,13 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   componentName: Capacitor
   category: 1
-  icon: {fileID: 0}
+  icon: {fileID: 21300000, guid: af696d14c310b2b4098da251b0594f80, type: 3}
   prefab: {fileID: 94013491214671805, guid: 27e1fbacb1bdb9f458c8161ae65a25aa, type: 3}
   valueLabels:
-  - "10 \u00B5F"
-  - "100 \u00B5F"
-  - "470 \u00B5F"
-  - "1000 \u00B5F"
+  - "10 \xB5F"
+  - "100 \xB5F"
+  - "470 \xB5F"
+  - "1000 \xB5F"
   values:
   - 0.00001
   - 0.0001
