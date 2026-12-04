@@ -29,6 +29,26 @@ public class BatteryComponent : CircuitComponent
     //public Color offColor = Color.gray;
 
 
+    private void Awake()
+    {
+        // The prefab stores "battery_positive" / "battery_negative" on its
+        // SnapTargets. Every clone would therefore share the same node keys,
+        // merging two batteries into the same two nodes (so they could never
+        // be wired in series). Append the instance ID to keep each battery
+        // electrically separate.
+        string suffix = "_" + GetInstanceID();
+
+        foreach (SnapTarget target in GetComponentsInChildren<SnapTarget>(true))
+        {
+            if (!target.nodeKey.Contains(suffix))
+                target.nodeKey += suffix;
+        }
+
+        // A new serialized field can be 0 on prefabs created before it existed.
+        if (internalResistance <= 0f)
+            internalResistance = 0.5f;
+    }
+
     private void Start()
     {
         solver = FindAnyObjectByType<CircuitSolver>();

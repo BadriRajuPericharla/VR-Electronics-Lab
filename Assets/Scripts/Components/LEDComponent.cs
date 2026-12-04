@@ -101,6 +101,9 @@ public class LEDComponent : CircuitComponent
         if (minGlowCurrent < 0f)
             minGlowCurrent = 0f;
 
+        if (maxEmission <= 0f)
+            maxEmission = 2f;
+
         isOn = false;
         current = 0f;
     }

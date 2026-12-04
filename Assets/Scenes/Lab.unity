@@ -4324,6 +4324,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 5d36b3657cb19374c827033a2dd33bce, type: 2}
   - {fileID: 11400000, guid: 206b2faf9715662468e9be16752f19c6, type: 2}
   - {fileID: 11400000, guid: e0d36828caf879d4a9934842ff9bf3b0, type: 2}
+  - {fileID: 11400000, guid: b6a6927656c44c81af38df53d9668ab7, type: 2}
   shopSpawner: {fileID: 1112893552}
   shopInputHandler: {fileID: 1112893553}
 --- !u!114 &1112893552

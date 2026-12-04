@@ -6,10 +6,15 @@ public class CircuitSolver : MonoBehaviour
     [Header("Ref")]
     public BreadboardManager breadboardManager;
 
+    [Header("Simulation")]
+    [Tooltip("How many times per second circuits containing capacitors are solved.")]
+    public float simulationStepRate = 50f;
 
-    private float simulationStepRate = 50f; //solves per second
+    private const int MaxDynamicStepsPerFrame = 10;
     private float simulationTimer = 0f;
     private bool hasDynamicComponents = false;
+    private bool dynamicActive = false;
+    private bool shortCircuitReported = false;
 
 
     private Dictionary<string, Node> nodeMap = new Dictionary<string, Node>();
@@ -21,21 +26,55 @@ public class CircuitSolver : MonoBehaviour
 
     private void Update()
     {
-        if(!hasDynamicComponents) return;
+        if (!hasDynamicComponents || !dynamicActive) return;
 
-        float stepInterval = 1f /simulationStepRate;
+        float stepInterval = 1f / Mathf.Max(simulationStepRate, 1f);
         simulationTimer += Time.deltaTime;
 
-        if(simulationTimer >= stepInterval)
+        // Fixed-step solves with catch-up. This keeps the RC time constant tied
+        // to real seconds even when the frame rate changes. The catch-up limit
+        // stops a long frame (or a paused editor) from running hundreds of
+        // solves at once.
+        int steps = 0;
+
+        while (simulationTimer >= stepInterval && steps < MaxDynamicStepsPerFrame)
         {
-            simulationTimer = 0f;
+            simulationTimer -= stepInterval;
             SolveStep(stepInterval);
+            steps++;
         }
+
+        if (steps == MaxDynamicStepsPerFrame)
+            simulationTimer = 0f;
+
+        // Once every capacitor has settled, stop solving every frame. A real
+        // charged capacitor can sit at a steady voltage for hours; there is
+        // nothing to compute until something changes. Solve() wakes us again.
+        if (steps > 0)
+            dynamicActive = HasMovingCapacitor();
+    }
+
+    private bool HasMovingCapacitor()
+    {
+        foreach (CircuitComponent comp in components)
+        {
+            if (comp is CapacitorComponent cap &&
+                Mathf.Abs(cap.voltageChange) > 1e-5f)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
 
     public void Solve()
     {
+        // A switch flip, a new part, or a snapped leg can restart a circuit
+        // that had already settled.
+        dynamicActive = true;
+
         if (hasDynamicComponents) return;
         SolveStep(0f);
     }
@@ -328,24 +367,63 @@ public class CircuitSolver : MonoBehaviour
 
     private void ApplyGroundReference()
     {
-        // Only ONE node in the whole circuit needs to be 0 V. Previously every
-        // battery forced its own negative leg to 0 V, which made series
-        // batteries impossible (the middle node had to be 5 V and 0 V at once).
-        // The batteries themselves are now stamped as real sources.
+        // One 0 V reference is needed per connected circuit, not per battery.
+        // Previously every battery forced its own negative leg to 0 V, which
+        // made series batteries impossible (the middle node had to be 5 V and
+        // 0 V at once). The batteries themselves are now stamped as sources.
+        HashSet<Node> alreadyGrounded = new HashSet<Node>();
+
         foreach (CircuitComponent comp in components)
         {
-            if (comp is BatteryComponent battery && battery.isPowerOn)
-            {
-                if (battery.legs == null || battery.legs.Length < 2) continue;
+            if (!(comp is BatteryComponent battery) || !battery.isPowerOn) continue;
+            if (battery.legs == null || battery.legs.Length < 2) continue;
 
-                Node negative = battery.legs[1].node;
-                if (negative != null)
+            Node negative = battery.legs[1].node;
+            if (negative == null) continue;
+            if (alreadyGrounded.Contains(negative)) continue;
+
+            negative.voltage = 0f;
+
+            // Mark every node reachable from this battery as part of the same
+            // grounded circuit, so a second battery in series does not add a
+            // conflicting ground. A completely separate circuit still gets its
+            // own 0 V reference.
+            foreach (Node node in CollectConnectedNodes(negative))
+                alreadyGrounded.Add(node);
+        }
+    }
+
+    private HashSet<Node> CollectConnectedNodes(Node start)
+    {
+        HashSet<Node> visited = new HashSet<Node> { start };
+        Queue<Node> queue = new Queue<Node>();
+        queue.Enqueue(start);
+
+        while (queue.Count > 0)
+        {
+            Node current = queue.Dequeue();
+
+            foreach (CircuitComponent comp in components)
+            {
+                if (comp.legs == null) continue;
+
+                for (int i = 0; i < comp.legs.Length; i++)
                 {
-                    negative.voltage = 0f;
-                    return;
+                    if (comp.legs[i].node != current) continue;
+
+                    for (int j = 0; j < comp.legs.Length; j++)
+                    {
+                        if (i == j) continue;
+
+                        Node next = comp.legs[j].node;
+                        if (next != null && visited.Add(next))
+                            queue.Enqueue(next);
+                    }
                 }
             }
         }
+
+        return visited;
     }
 
     private List<Node> CollectUnknownNodes()
@@ -368,30 +446,51 @@ public class CircuitSolver : MonoBehaviour
 
     public bool IsCircuitValid()
     {
+        bool hasActiveBattery = false;
+        bool hasShort = false;
+
         foreach (CircuitComponent comp in components)
         {
-            if (comp is BatteryComponent b && b.isPowerOn)
+            if (!(comp is BatteryComponent b) || !b.isPowerOn) continue;
+            if (b.legs == null || b.legs.Length < 2) continue;
+            if (b.legs[0].node == null || b.legs[1].node == null) continue;
+
+            hasActiveBattery = true;
+
+            // Look for a path from + to - that does NOT use this battery
+            // itself. Other batteries are allowed, so a series stack is seen
+            // as one valid loop.
+            if (HasCompletePath(b.legs[0].node, b.legs[1].node, b, out bool hasLoad))
             {
-                if (b.legs == null || b.legs.Length < 2) continue;
-                if (b.legs[0].node == null || b.legs[1].node == null) continue;
-
-                if (HasCompletePath(b.legs[0].node, b.legs[1].node, out bool hasLoad))
-                {
-                    if (!hasLoad)
-                    {
-                        Debug.LogWarning("[Circuit] Short circuit detected: the battery is " +
-                                         "connected with no resistor or LED in the path.");
-                    }
-
-                    return true;
-                }
+                if (!hasLoad)
+                    hasShort = true;
             }
         }
 
-        return false;
+        if (hasShort && !shortCircuitReported)
+        {
+            Debug.LogWarning("[Circuit] Short circuit detected: a battery is connected " +
+                             "with no resistor or LED in the path.");
+            shortCircuitReported = true;
+        }
+        else if (!hasShort)
+        {
+            shortCircuitReported = false;
+        }
+
+        // Any powered battery is enough to solve. Capacitors also keep the
+        // circuit alive after the battery is switched off, so they can
+        // discharge through their resistors like a real capacitor.
+        return hasActiveBattery || hasDynamicComponents;
     }
 
     public bool HasCompletePath(Node startNode, Node endNode, out bool resistorInPath)
+    {
+        return HasCompletePath(startNode, endNode, null, out resistorInPath);
+    }
+
+    private bool HasCompletePath(Node startNode, Node endNode, BatteryComponent excludedBattery,
+        out bool resistorInPath)
     {
         HashSet<Node> visited = new HashSet<Node>();
         Queue<Node> hasToCheck = new Queue<Node>();
@@ -413,8 +512,13 @@ public class CircuitSolver : MonoBehaviour
 
             foreach (CircuitComponent comp in components)
             {
-                if (comp is BatteryComponent) continue;
+                if (comp is BatteryComponent && comp == excludedBattery) continue;
                 if (comp.legs == null) continue;
+
+                // Damaged components no longer conduct.
+                if (comp is ResisterComponent openResistor && openResistor.isOpen) continue;
+                if (comp is LEDComponent blownLed &&
+                    blownLed.currentState == LEDComponent.LEDState.Blown) continue;
 
                 for (int i = 0; i < comp.legs.Length; i++)
                 {
@@ -428,10 +532,14 @@ public class CircuitSolver : MonoBehaviour
                         if (nextNode == null) continue;
                         if (visited.Contains(nextNode)) continue;
 
-                        // A resistor or LED in the path means the battery is
-                        // not shorted directly by a wire.
-                        if (comp is ResisterComponent || comp is LEDComponent)
+                        // A resistor, LED, or capacitor in the path means the
+                        // battery is not shorted directly by a wire.
+                        if (comp is ResisterComponent ||
+                            comp is LEDComponent ||
+                            comp is CapacitorComponent)
+                        {
                             resistorInPath = true;
+                        }
 
                         hasToCheck.Enqueue(nextNode);
                         visited.Add(nextNode);
@@ -452,14 +560,47 @@ public class CircuitSolver : MonoBehaviour
     private float[] SolveGaussian(float[,] G, float[] I)
     {
         int n = I.Length;
+        if (n == 0) return new float[0];
 
-        // Forward elimination
+        // Forward elimination with partial pivoting. Pivoting keeps the solver
+        // stable when a row's diagonal entry is zero or much smaller than the
+        // others (common with ideal wires and very small resistances).
         for (int i = 0; i < n; i++)
         {
+            int pivotRow = i;
+            float pivotValue = Mathf.Abs(G[i, i]);
+
+            for (int row = i + 1; row < n; row++)
+            {
+                float candidate = Mathf.Abs(G[row, i]);
+                if (candidate > pivotValue)
+                {
+                    pivotValue = candidate;
+                    pivotRow = row;
+                }
+            }
+
+            if (pivotValue < 1e-12f)
+            {
+                Debug.LogWarning("[Circuit] The circuit matrix is singular. " +
+                                 "Check for two separate ground references or a disconnected component.");
+                return new float[n];
+            }
+
+            if (pivotRow != i)
+            {
+                for (int col = i; col < n; col++)
+                {
+                    (G[i, col], G[pivotRow, col]) = (G[pivotRow, col], G[i, col]);
+                }
+
+                (I[i], I[pivotRow]) = (I[pivotRow], I[i]);
+            }
+
             for (int j = i + 1; j < n; j++)
             {
-                if (G[i, i] == 0) continue;
                 float factor = G[j, i] / G[i, i];
+                if (Mathf.Abs(factor) < 1e-20f) continue;
 
                 for (int k = i; k < n; k++)
                 {
@@ -482,8 +623,19 @@ public class CircuitSolver : MonoBehaviour
                 result[i] -= G[i, j] * result[j];
             }
 
-            if (G[i, i] == 0) continue;
+            if (Mathf.Abs(G[i, i]) < 1e-12f)
+            {
+                result[i] = 0f;
+                continue;
+            }
+
             result[i] /= G[i, i];
+
+            if (float.IsNaN(result[i]) || float.IsInfinity(result[i]))
+            {
+                Debug.LogWarning("[Circuit] The solver produced an invalid voltage and reset it to 0 V.");
+                result[i] = 0f;
+            }
         }
 
         return result;
