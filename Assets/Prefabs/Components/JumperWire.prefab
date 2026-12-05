@@ -618,6 +618,7 @@ MonoBehaviour:
     segmentedColSize: 5
     segmentedColGap: 0.0592
     snapRange: 1
+    snapHeight: 0
     localBounds:
       m_Center: {x: 0, y: 0, z: 0}
       m_Extent: {x: 0, y: 0, z: 0}
@@ -990,6 +991,7 @@ MonoBehaviour:
     segmentedColSize: 5
     segmentedColGap: 0.0592
     snapRange: 1
+    snapHeight: 0
     localBounds:
       m_Center: {x: 0, y: 0, z: 0}
       m_Extent: {x: 0, y: 0, z: 0}

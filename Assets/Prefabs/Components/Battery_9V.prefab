@@ -314,6 +314,7 @@ MonoBehaviour:
   legs:
   - {fileID: 4238984094672207530}
   - {fileID: 2046029260956255192}
+  batteryVoltage: 5
   isPowerOn: 1
   simpleInteractable: {fileID: 0}
   solver: {fileID: 0}

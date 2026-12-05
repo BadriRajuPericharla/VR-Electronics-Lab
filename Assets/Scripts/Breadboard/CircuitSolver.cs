@@ -6,13 +6,15 @@ public class CircuitSolver : MonoBehaviour
     [Header("Ref")]
     public BreadboardManager breadboardManager;
 
-    [Header("Voltage")]
-    public float supplyVoltage = 5f;
+    [Header("Simulation")]
+    [Tooltip("How many times per second circuits containing capacitors are solved.")]
+    public float simulationStepRate = 50f;
 
-
-    private float simulationStepRate = 50f; //solves per second
+    private const int MaxDynamicStepsPerFrame = 10;
     private float simulationTimer = 0f;
     private bool hasDynamicComponents = false;
+    private bool dynamicActive = false;
+    private bool shortCircuitReported = false;
 
 
     private Dictionary<string, Node> nodeMap = new Dictionary<string, Node>();
@@ -24,21 +26,55 @@ public class CircuitSolver : MonoBehaviour
 
     private void Update()
     {
-        if(!hasDynamicComponents) return;
+        if (!hasDynamicComponents || !dynamicActive) return;
 
-        float stepInterval = 1f /simulationStepRate;
+        float stepInterval = 1f / Mathf.Max(simulationStepRate, 1f);
         simulationTimer += Time.deltaTime;
 
-        if(simulationTimer >= stepInterval)
+        // Fixed-step solves with catch-up. This keeps the RC time constant tied
+        // to real seconds even when the frame rate changes. The catch-up limit
+        // stops a long frame (or a paused editor) from running hundreds of
+        // solves at once.
+        int steps = 0;
+
+        while (simulationTimer >= stepInterval && steps < MaxDynamicStepsPerFrame)
         {
-            simulationTimer = 0f;
+            simulationTimer -= stepInterval;
             SolveStep(stepInterval);
+            steps++;
         }
+
+        if (steps == MaxDynamicStepsPerFrame)
+            simulationTimer = 0f;
+
+        // Once every capacitor has settled, stop solving every frame. A real
+        // charged capacitor can sit at a steady voltage for hours; there is
+        // nothing to compute until something changes. Solve() wakes us again.
+        if (steps > 0)
+            dynamicActive = HasMovingCapacitor();
+    }
+
+    private bool HasMovingCapacitor()
+    {
+        foreach (CircuitComponent comp in components)
+        {
+            if (comp is CapacitorComponent cap &&
+                Mathf.Abs(cap.voltageChange) > 1e-5f)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
 
     public void Solve()
     {
+        // A switch flip, a new part, or a snapped leg can restart a circuit
+        // that had already settled.
+        dynamicActive = true;
+
         if (hasDynamicComponents) return;
         SolveStep(0f);
     }
@@ -72,18 +108,7 @@ public class CircuitSolver : MonoBehaviour
 
         MergeWireNodes();
 
-        //setting battery
-        foreach (CircuitComponent comp in components)
-        {
-            if (comp is BatteryComponent battery)
-            {
-                if (battery.isPowerOn && battery.legs[0].node != null && battery.legs[1].node != null)
-                {
-                    battery.legs[0].node.voltage = supplyVoltage;
-                    battery.legs[1].node.voltage = 0f;
-                }
-            }
-        }
+        ApplyGroundReference();
 
         if (IsCircuitValid())
         {
@@ -231,107 +256,252 @@ public class CircuitSolver : MonoBehaviour
         }
     }
 
-    public void SolveNodalAnalysis( float deltaTime)
+    private const int MaxDiodeIterations = 20;
+    private const float DiodeTolerance = 1e-4f;
+
+    public void SolveNodalAnalysis(float deltaTime)
     {
-        //pre-step for LED
+        // Piecewise-linear diode solve.
+        //
+        // An LED is either:
+        //   OFF -> open circuit (nothing stamped)
+        //   ON  -> a forwardVoltage source in series with onResistance
+        //
+        // The ON model is stamped as a Norton equivalent, so it fits the existing
+        // G * V = I solver without adding extra unknowns. We solve once, then flip
+        // any LED whose state is inconsistent with the solution and solve again
+        // until nothing changes. This lets the matrix decide the real voltage and
+        // current instead of forcing a fixed drop on the LED.
+        List<LEDComponent> leds = new List<LEDComponent>();
         foreach (CircuitComponent comp in components)
         {
-            if(comp is LEDComponent led)
+            if (comp is LEDComponent led) leds.Add(led);
+        }
+
+        for (int iteration = 0; iteration < MaxDiodeIterations; iteration++)
+        {
+            ResetNodeVoltages();
+            ApplyGroundReference();
+
+            List<Node> unknownNodes = CollectUnknownNodes();
+
+            float[,] G = new float[unknownNodes.Count, unknownNodes.Count];
+            float[] I = new float[unknownNodes.Count];
+
+            foreach (CircuitComponent comp in components)
             {
-                Node anode = led.legs[0].node;
-                Node cathode = led.legs[1].node;
+                comp.Stamp(G, I, unknownNodes, deltaTime);
+            }
 
-                if (anode == null || cathode == null) continue;
+            // A very small conductance from every node to ground. This keeps
+            // mathematically floating sub-circuits solvable without changing
+            // real currents in any noticeable way (1 GOhm to ground).
+            for (int i = 0; i < unknownNodes.Count; i++)
+            {
+                G[i, i] += MinimumConductanceToGround;
+            }
 
-                //case: 1 cathode is known & anode is unknown
-                if(cathode.voltage != -1f && anode.voltage == -1f)
+            float[] voltagesArray = SolveGaussian(G, I);
+
+            for (int i = 0; i < unknownNodes.Count; i++)
+            {
+                unknownNodes[i].voltage = voltagesArray[i];
+            }
+
+            bool changed = false;
+
+            foreach (LEDComponent led in leds)
+            {
+                // A blown LED is an open circuit and must not be part of the
+                // diode state iteration.
+                if (led.currentState == LEDComponent.LEDState.Blown)
                 {
-                    if(supplyVoltage - cathode.voltage >= led.forwardVoltage)
+                    led.isOn = false;
+                    continue;
+                }
+
+                if (led.legs[0].node == null || led.legs[1].node == null) continue;
+
+                float voltage = led.legs[0].node.voltage - led.legs[1].node.voltage;
+
+                if (!led.isOn)
+                {
+                    // Off LEDs become conductors only once they are forward biased.
+                    if (voltage > led.forwardVoltage + DiodeTolerance)
                     {
-                        anode.voltage = cathode.voltage + led.forwardVoltage;
+                        led.isOn = true;
+                        changed = true;
                     }
                 }
-                //case: 1 cathode is unknown & anode is known
-                else if (cathode.voltage == -1f && anode.voltage != -1f)
+                else
                 {
-                    if(anode.voltage >= led.forwardVoltage)
+                    // An ON LED must carry current from anode to cathode. If the
+                    // solution pushes current backwards, it was wrongly assumed ON.
+                    float resistance = Mathf.Max(led.onResistance, 0.001f);
+                    float current = (voltage - led.forwardVoltage) / resistance;
+
+                    if (current < -DiodeTolerance)
                     {
-                        cathode.voltage = anode.voltage - led.forwardVoltage; //cathode should be lower than anode
+                        led.isOn = false;
+                        changed = true;
                     }
                 }
             }
+
+            if (!changed) break;
         }
+    }
 
+    private const float MinimumConductanceToGround = 1e-9f;
 
+    private void ResetNodeVoltages()
+    {
+        HashSet<Node> seen = new HashSet<Node>();
 
-        List<Node> unknownNodes = new List<Node>();
-
-        //step 1: get the unknown nodes
         foreach (var kvp in nodeMap)
         {
-            if (kvp.Value.voltage == -1f)
+            if (seen.Add(kvp.Value))
+                kvp.Value.voltage = -1f;
+        }
+    }
+
+    private void ApplyGroundReference()
+    {
+        // One 0 V reference is needed per connected circuit, not per battery.
+        // Previously every battery forced its own negative leg to 0 V, which
+        // made series batteries impossible (the middle node had to be 5 V and
+        // 0 V at once). The batteries themselves are now stamped as sources.
+        HashSet<Node> alreadyGrounded = new HashSet<Node>();
+
+        foreach (CircuitComponent comp in components)
+        {
+            if (!(comp is BatteryComponent battery) || !battery.isPowerOn) continue;
+            if (battery.legs == null || battery.legs.Length < 2) continue;
+
+            Node negative = battery.legs[1].node;
+            if (negative == null) continue;
+            if (alreadyGrounded.Contains(negative)) continue;
+
+            negative.voltage = 0f;
+
+            // Mark every node reachable from this battery as part of the same
+            // grounded circuit, so a second battery in series does not add a
+            // conflicting ground. A completely separate circuit still gets its
+            // own 0 V reference.
+            foreach (Node node in CollectConnectedNodes(negative))
+                alreadyGrounded.Add(node);
+        }
+    }
+
+    private HashSet<Node> CollectConnectedNodes(Node start)
+    {
+        HashSet<Node> visited = new HashSet<Node> { start };
+        Queue<Node> queue = new Queue<Node>();
+        queue.Enqueue(start);
+
+        while (queue.Count > 0)
+        {
+            Node current = queue.Dequeue();
+
+            foreach (CircuitComponent comp in components)
             {
-                unknownNodes.Add(kvp.Value);
+                if (comp.legs == null) continue;
+
+                for (int i = 0; i < comp.legs.Length; i++)
+                {
+                    if (comp.legs[i].node != current) continue;
+
+                    for (int j = 0; j < comp.legs.Length; j++)
+                    {
+                        if (i == j) continue;
+
+                        Node next = comp.legs[j].node;
+                        if (next != null && visited.Add(next))
+                            queue.Enqueue(next);
+                    }
+                }
             }
         }
 
+        return visited;
+    }
 
-        //setp 2: Create G-Matrix and I-Array
-        float[,] G = new float[unknownNodes.Count, unknownNodes.Count];
-        float[] I = new float[unknownNodes.Count];
+    private List<Node> CollectUnknownNodes()
+    {
+        List<Node> unknownNodes = new List<Node>();
+        HashSet<Node> seen = new HashSet<Node>();
 
-        //step 3: Stamp the components
-        foreach (CircuitComponent comp in components)
+        // Use a set so merged wire nodes are not added to the matrix twice
+        // (duplicate rows make the matrix singular).
+        foreach (var kvp in nodeMap)
         {
-            comp.Stamp(G, I, unknownNodes, deltaTime);
+            Node node = kvp.Value;
+
+            if (node.voltage == -1f && seen.Add(node))
+                unknownNodes.Add(node);
         }
 
-        
-
-        //step 4: solve the matrix
-        float[] voltagesArray = SolveGaussian(G, I);
-
-        //setp 5: assign voltages to unknown nodes
-        for (int i = 0; i < unknownNodes.Count; i++)
-        {
-            unknownNodes[i].voltage = voltagesArray[i];
-        }
-
+        return unknownNodes;
     }
 
     public bool IsCircuitValid()
     {
+        bool hasActiveBattery = false;
+        bool hasShort = false;
 
         foreach (CircuitComponent comp in components)
         {
-            if(comp is BatteryComponent b && b.isPowerOn)
+            if (!(comp is BatteryComponent b) || !b.isPowerOn) continue;
+            if (b.legs == null || b.legs.Length < 2) continue;
+            if (b.legs[0].node == null || b.legs[1].node == null) continue;
+
+            hasActiveBattery = true;
+
+            // Look for a path from + to - that does NOT use this battery
+            // itself. Other batteries are allowed, so a series stack is seen
+            // as one valid loop.
+            if (HasCompletePath(b.legs[0].node, b.legs[1].node, b, out bool hasLoad))
             {
-
-                if (HasCompletePath(b.legs[0].node, b.legs[1].node, out bool resistorInPath))
-                {
-                    Debug.Log($"resistorInPath: {resistorInPath}");
-
-                    //if(resistorInPath)
-                    //    return true;
-                    return true;
-                }
-                
+                if (!hasLoad)
+                    hasShort = true;
             }
         }
-        return false;
 
+        if (hasShort && !shortCircuitReported)
+        {
+            Debug.LogWarning("[Circuit] Short circuit detected: a battery is connected " +
+                             "with no resistor or LED in the path.");
+            shortCircuitReported = true;
+        }
+        else if (!hasShort)
+        {
+            shortCircuitReported = false;
+        }
+
+        // Any powered battery is enough to solve. Capacitors also keep the
+        // circuit alive after the battery is switched off, so they can
+        // discharge through their resistors like a real capacitor.
+        return hasActiveBattery || hasDynamicComponents;
     }
 
     public bool HasCompletePath(Node startNode, Node endNode, out bool resistorInPath)
+    {
+        return HasCompletePath(startNode, endNode, null, out resistorInPath);
+    }
+
+    private bool HasCompletePath(Node startNode, Node endNode, BatteryComponent excludedBattery,
+        out bool resistorInPath)
     {
         HashSet<Node> visited = new HashSet<Node>();
         Queue<Node> hasToCheck = new Queue<Node>();
         resistorInPath = false;
 
+        if (startNode == null || endNode == null) return false;
+
         hasToCheck.Enqueue(startNode);
         visited.Add(startNode);
 
-        while(hasToCheck.Count > 0)
+        while (hasToCheck.Count > 0)
         {
             Node currentNode = hasToCheck.Dequeue();
 
@@ -340,31 +510,44 @@ public class CircuitSolver : MonoBehaviour
                 return true;
             }
 
-            foreach(CircuitComponent comp in components)
+            foreach (CircuitComponent comp in components)
             {
-                if(comp is BatteryComponent) continue;
-                if (comp is ResisterComponent) resistorInPath = true;
+                if (comp is BatteryComponent && comp == excludedBattery) continue;
+                if (comp.legs == null) continue;
 
-                for(int i = 0; i < comp.legs.Length; i++)
+                // Damaged components no longer conduct.
+                if (comp is ResisterComponent openResistor && openResistor.isOpen) continue;
+                if (comp is LEDComponent blownLed &&
+                    blownLed.currentState == LEDComponent.LEDState.Blown) continue;
+
+                for (int i = 0; i < comp.legs.Length; i++)
                 {
-                    for(int j = 0; j < comp.legs.Length; j++)
+                    if (comp.legs[i].node != currentNode) continue;
+
+                    for (int j = 0; j < comp.legs.Length; j++)
                     {
                         if (i == j) continue;
-                        if (comp.legs[i].node == currentNode)
-                        {
-                            Node nextNode = comp.legs[j].node;
-                            if (nextNode == null) continue;
 
-                            if (!visited.Contains(nextNode))
-                            {
-                                hasToCheck.Enqueue(nextNode);
-                                visited.Add(nextNode);
-                            }
+                        Node nextNode = comp.legs[j].node;
+                        if (nextNode == null) continue;
+                        if (visited.Contains(nextNode)) continue;
+
+                        // A resistor, LED, or capacitor in the path means the
+                        // battery is not shorted directly by a wire.
+                        if (comp is ResisterComponent ||
+                            comp is LEDComponent ||
+                            comp is CapacitorComponent)
+                        {
+                            resistorInPath = true;
                         }
+
+                        hasToCheck.Enqueue(nextNode);
+                        visited.Add(nextNode);
                     }
                 }
             }
         }
+
         return false;
     }
 
@@ -377,14 +560,47 @@ public class CircuitSolver : MonoBehaviour
     private float[] SolveGaussian(float[,] G, float[] I)
     {
         int n = I.Length;
+        if (n == 0) return new float[0];
 
-        // Forward elimination
+        // Forward elimination with partial pivoting. Pivoting keeps the solver
+        // stable when a row's diagonal entry is zero or much smaller than the
+        // others (common with ideal wires and very small resistances).
         for (int i = 0; i < n; i++)
         {
+            int pivotRow = i;
+            float pivotValue = Mathf.Abs(G[i, i]);
+
+            for (int row = i + 1; row < n; row++)
+            {
+                float candidate = Mathf.Abs(G[row, i]);
+                if (candidate > pivotValue)
+                {
+                    pivotValue = candidate;
+                    pivotRow = row;
+                }
+            }
+
+            if (pivotValue < 1e-12f)
+            {
+                Debug.LogWarning("[Circuit] The circuit matrix is singular. " +
+                                 "Check for two separate ground references or a disconnected component.");
+                return new float[n];
+            }
+
+            if (pivotRow != i)
+            {
+                for (int col = i; col < n; col++)
+                {
+                    (G[i, col], G[pivotRow, col]) = (G[pivotRow, col], G[i, col]);
+                }
+
+                (I[i], I[pivotRow]) = (I[pivotRow], I[i]);
+            }
+
             for (int j = i + 1; j < n; j++)
             {
-                if (G[i, i] == 0) continue;
                 float factor = G[j, i] / G[i, i];
+                if (Mathf.Abs(factor) < 1e-20f) continue;
 
                 for (int k = i; k < n; k++)
                 {
@@ -407,8 +623,19 @@ public class CircuitSolver : MonoBehaviour
                 result[i] -= G[i, j] * result[j];
             }
 
-            if (G[i, i] == 0) continue;
+            if (Mathf.Abs(G[i, i]) < 1e-12f)
+            {
+                result[i] = 0f;
+                continue;
+            }
+
             result[i] /= G[i, i];
+
+            if (float.IsNaN(result[i]) || float.IsInfinity(result[i]))
+            {
+                Debug.LogWarning("[Circuit] The solver produced an invalid voltage and reset it to 0 V.");
+                result[i] = 0f;
+            }
         }
 
         return result;

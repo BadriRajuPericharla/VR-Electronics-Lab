@@ -175,7 +175,7 @@ public class ShopUI : MonoBehaviour
             value = _selectedComponent.values[_selectedIndex];
 
         AudioManager.instance?.PlayComponentSpawnSound();
-        shopSpawner.SpawnInFrontOfCam(_selectedComponent.prefab, value);
+        shopSpawner.SpawnInFrontOfCam(_selectedComponent.prefab, value, _selectedIndex);
         ToggleShop();
     }
 

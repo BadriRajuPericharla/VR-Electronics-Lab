@@ -24,6 +24,13 @@ public class GridRegion
     public float segmentedColGap = 0.0592f;
 
     public float snapRange = 1f;
+
+    [Tooltip("How far above or below the board surface a leg can be and still snap. " +
+             "The leg is checked by its horizontal position, so the whole inserted " +
+             "part of a vertical leg counts, not only its tip. Leave at 0 to use " +
+             "4 x rowSpacing automatically.")]
+    public float snapHeight = 0f;
+
     Vector3 size;
     Vector3 center;
 

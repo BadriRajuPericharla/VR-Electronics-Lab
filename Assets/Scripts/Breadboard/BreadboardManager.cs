@@ -22,6 +22,7 @@ public class BreadboardManager : MonoBehaviour
     {
         InitializeAllRegions();
         InitilizeHoles();
+        Cursor.lockState = CursorLockMode.Locked;
     }
 
     private void InitializeAllRegions()
@@ -62,22 +63,37 @@ public class BreadboardManager : MonoBehaviour
 
         foreach (GridRegion region in allRegions)
         {
-            if (region.localBounds.Contains(legLocalPos))
+            // A component leg is a vertical object. What decides whether it can
+            // enter a hole is its horizontal (X/Z) position, plus how close it
+            // is vertically to the board surface. The old check used the full
+            // 3D bounds, whose Y size is only 0.01, so only the very tip of a
+            // leg could ever be inside it.
+            float snapHeight = region.snapHeight > 0f
+                ? region.snapHeight
+                : region.rowSpacing * 4f;
+
+            float verticalOffset = Mathf.Abs(legLocalPos.y - region.localOrigin.y);
+            if (verticalOffset > snapHeight) continue;
+
+            // Flatten the leg onto the board plane before finding the nearest
+            // hole. This accepts any point along the inserted leg.
+            Vector3 flatPos = new Vector3(legLocalPos.x, region.localOrigin.y, legLocalPos.z);
+
+            if (!region.localBounds.Contains(flatPos)) continue;
+
+            Vector2Int gridCoord = CalculateNearestCoord(flatPos, region);
+            Vector3 localHolePos = GetLocalHolePosition(gridCoord, region);
+
+            float distance = Vector3.Distance(localHolePos, flatPos);
+
+            holeKey = $"{region.regionName}_{gridCoord.x}_{gridCoord.y}";
+            occupiedHoles.TryGetValue(holeKey, out bool isOccupied);
+
+            if (distance <= region.snapRange && !isOccupied)
             {
-                Vector2Int gridCoord = CalculateNearestCoord(legLocalPos, region);
-                Vector3 localHolePos = GetLocalHolePosition(gridCoord, region);
-
-                float distance = Vector3.Distance(localHolePos, legLocalPos);
-
-                holeKey = $"{region.regionName}_{gridCoord.x}_{gridCoord.y}";   
-                occupiedHoles.TryGetValue(holeKey, out bool isOccupied);
-
-                if (distance <= region.snapRange && !isOccupied)
-                {
-                    snapPoint = breadboardRoot.TransformPoint(localHolePos);
-                    snapRegion = region;
-                    return true;
-                }
+                snapPoint = breadboardRoot.TransformPoint(localHolePos);
+                snapRegion = region;
+                return true;
             }
         }
 
