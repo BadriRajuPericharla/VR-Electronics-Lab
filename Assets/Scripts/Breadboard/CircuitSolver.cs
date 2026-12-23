@@ -15,6 +15,7 @@ public class CircuitSolver : MonoBehaviour
     private bool hasDynamicComponents = false;
     private bool dynamicActive = false;
     private bool shortCircuitReported = false;
+    private bool openCircuitReported = false;
 
 
     private Dictionary<string, Node> nodeMap = new Dictionary<string, Node>();
@@ -233,26 +234,21 @@ public class CircuitSolver : MonoBehaviour
         //}
         else
         {
-            int col = Mathf.RoundToInt(legPosRelToRegion.z / legRegion.columnSpacing);
-            col = Mathf.Clamp(col, 0, legRegion.columns - 1);
-
             // Power rails (top/bottom "source & ground") are laid out as rows (one
             // conductor per row). The row index MUST be part of the node key so the
             // positive and negative rails are not collapsed into a single node
-            // (which would short VCC to GND). Previously only the column/segment
-            // was used, merging both rails.
+            // (which would short VCC to GND).
+            //
+            // The 5-hole groups on a rail are only a visual layout (segmentedColGap
+            // adds the extra spacing between groups). Electrically each rail row is
+            // one continuous conductor along its whole length, just like a real
+            // breadboard bus strip. Do NOT split the key by segmentedColSize: that
+            // isolated every 5 holes into its own node and broke any circuit wired
+            // across different parts of the same rail.
             int row = Mathf.RoundToInt(legPosRelToRegion.x / legRegion.rowSpacing);
             row = Mathf.Clamp(row, 0, legRegion.rows - 1);
 
-            if (legRegion.isSegmentedCol)
-            {
-                int segmentIndex = col / legRegion.segmentedColSize;
-                return $"{legRegion.regionName}_row{row}_seg_{segmentIndex}";
-            }
-            else
-            {
-                return $"{legRegion.regionName}_row{row}_rail";
-            }
+            return $"{legRegion.regionName}_row{row}_rail";
         }
     }
 
@@ -448,6 +444,7 @@ public class CircuitSolver : MonoBehaviour
     {
         bool hasActiveBattery = false;
         bool hasShort = false;
+        bool hasCompleteLoop = false;
 
         foreach (CircuitComponent comp in components)
         {
@@ -462,6 +459,8 @@ public class CircuitSolver : MonoBehaviour
             // as one valid loop.
             if (HasCompletePath(b.legs[0].node, b.legs[1].node, b, out bool hasLoad))
             {
+                hasCompleteLoop = true;
+
                 if (!hasLoad)
                     hasShort = true;
             }
@@ -476,6 +475,20 @@ public class CircuitSolver : MonoBehaviour
         else if (!hasShort)
         {
             shortCircuitReported = false;
+        }
+
+        // Without a complete loop every node floats and reads 0 V. Say so
+        // explicitly instead of letting components report a misleading 0 V.
+        if (hasActiveBattery && !hasCompleteLoop && !openCircuitReported)
+        {
+            Debug.LogWarning("[Circuit] Open circuit: the battery is powered, but no complete " +
+                             "path connects its + and - terminals. Check the jumper wires and " +
+                             "that every component leg is seated in the correct rail or column.");
+            openCircuitReported = true;
+        }
+        else if (hasCompleteLoop)
+        {
+            openCircuitReported = false;
         }
 
         // Any powered battery is enough to solve. Capacitors also keep the
@@ -519,6 +532,7 @@ public class CircuitSolver : MonoBehaviour
                 if (comp is ResisterComponent openResistor && openResistor.isOpen) continue;
                 if (comp is LEDComponent blownLed &&
                     blownLed.currentState == LEDComponent.LEDState.Blown) continue;
+                if (comp is CapacitorComponent failedCap && failedCap.isFailed) continue;
 
                 for (int i = 0; i < comp.legs.Length; i++)
                 {

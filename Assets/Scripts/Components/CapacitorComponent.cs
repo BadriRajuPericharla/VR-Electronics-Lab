@@ -17,30 +17,137 @@ public class CapacitorComponent : CircuitComponent
     [Tooltip("Change in voltage during the last simulation step. Used to detect a settled capacitor.")]
     [HideInInspector] public float voltageChange = 0f;
 
+    [Header("Voltage Rating & Failure")]
+    [Tooltip("Maximum working voltage printed on the can. The 1000 uF model is rated 25 V.")]
+    public float ratedVoltage = 25f;
+
+    [Tooltip("Reverse voltage the electrolytic can tolerate before it starts to break down.")]
+    public float reverseVoltageLimit = 1f;
+
+    [Tooltip("Stress gained per second for every 1x the rated voltage it is over. 1 means a 25 V cap fails in about 1 s at 50 V.")]
+    public float overvoltageStressPerSecond = 1f;
+
+    [Tooltip("Stress gained per second for every volt past the reverse voltage limit.")]
+    public float reverseStressPerVoltPerSecond = 0.25f;
+
+    [Tooltip("Stress recovered per second once the voltage is back in the safe range.")]
+    public float coolPerSecond = 0.35f;
+
+    [Header("Failure State (read only)")]
+    [Tooltip("0 = healthy, 1 = about to burst. Drives swelling, heat and venting visuals.")]
+    [Range(0f, 1f)] public float stress = 0f;
+
+    [HideInInspector] public bool isFailed = false;
+
     [Header("Events (optional)")]
     [Tooltip("Fires every simulation step with the capacitor voltage. Use it for the charging/discharging visuals.")]
     public UnityEvent<float> onVoltageChanged;
+
+    [Tooltip("Fires whenever the overstress value changes. Use it for swelling / warning visuals.")]
+    public UnityEvent<float> onStressChanged;
+
+    [Tooltip("Fires once when the capacitor bursts from overvoltage or reverse polarity.")]
+    public UnityEvent onFailed;
+
+    [Tooltip("Fires when a failed capacitor is repaired / reset.")]
+    public UnityEvent onRepaired;
 
     // Voltage from the previous simulation step. A capacitor cannot change its
     // voltage instantly, so this is what makes the RC charging curve possible.
     private float V_prev = 0f;
 
+    private CircuitSolver _solver;
+
     public float StoredEnergy => 0.5f * capacitance * voltage * voltage;
+
+    public bool IsOvervoltage => voltage > ratedVoltage;
+
+    public bool IsReverseBiased => voltage < -reverseVoltageLimit;
+
+    // 0..1 fraction of the rated voltage currently stored (used by the charge ring).
+    public float ChargeFraction
+    {
+        get
+        {
+            if (ratedVoltage <= 0.0001f) return 0f;
+            return Mathf.Clamp01(Mathf.Abs(voltage) / ratedVoltage);
+        }
+    }
 
     private void Start()
     {
         if (capacitance <= 0f)
             capacitance = 0.001f;
+
+        if (ratedVoltage <= 0f)
+            ratedVoltage = 25f;
+
+        if (reverseVoltageLimit < 0f)
+            reverseVoltageLimit = 0f;
+
+        if (overvoltageStressPerSecond <= 0f)
+            overvoltageStressPerSecond = 1f;
+
+        if (reverseStressPerVoltPerSecond <= 0f)
+            reverseStressPerVoltPerSecond = 0.25f;
+
+        if (coolPerSecond <= 0f)
+            coolPerSecond = 0.35f;
+    }
+
+    private void Update()
+    {
+        if (isFailed) return;
+        if (Time.deltaTime <= 0f) return;
+
+        float rate = 0f;
+        string cause = null;
+
+        bool connected = legs != null && legs.Length >= 2 && IsFullyConnected();
+
+        if (connected)
+        {
+            if (voltage > ratedVoltage && ratedVoltage > 0f)
+            {
+                // Electrolyte breaks down once the dielectric is overstressed;
+                // 50 V on a 25 V can reaches full stress in about a second.
+                rate = (voltage / ratedVoltage - 1f) * overvoltageStressPerSecond;
+                cause = "overvoltage";
+            }
+            else if (voltage < -reverseVoltageLimit)
+            {
+                // A polarized electrolytic heats and gasses up when forced
+                // backwards, even at low voltage (e.g. 5 V reversed).
+                rate = (-voltage - reverseVoltageLimit) * reverseStressPerVoltPerSecond;
+                cause = "reverse polarity";
+            }
+        }
+
+        float previous = stress;
+
+        if (rate > 0f)
+            stress = Mathf.Min(1f, stress + rate * Time.deltaTime);
+        else
+            stress = Mathf.Max(0f, stress - coolPerSecond * Time.deltaTime);
+
+        if (!Mathf.Approximately(previous, stress))
+            onStressChanged?.Invoke(stress);
+
+        if (stress >= 1f)
+            Fail(cause);
     }
 
     public override void Simulate(CircuitSolver solver)
     {
-        // Nothing to visualise here; voltage/current are updated in UpdateState.
+        _solver = solver;
     }
 
     public override void Stamp(float[,] G, float[] I, List<Node> unknownNodes, float deltaTime)
     {
         if (deltaTime <= 0f) return;
+
+        // A burst capacitor is an open circuit: it no longer stores charge.
+        if (isFailed) return;
 
         Node nodeA = legs[0].node;
         Node nodeB = legs[1].node;
@@ -88,6 +195,13 @@ public class CapacitorComponent : CircuitComponent
 
     public override void UpdateState(float deltaTime, Dictionary<string, Node> nodeMap)
     {
+        if (isFailed)
+        {
+            current = 0f;
+            voltageChange = 0f;
+            return;
+        }
+
         // A zero-length step is the instantaneous solve used when the circuit
         // changes. A capacitor cannot change its voltage in zero time, so do
         // not overwrite its stored charge with that open-circuit solution.
@@ -118,7 +232,23 @@ public class CapacitorComponent : CircuitComponent
     public override void SetValue(float value)
     {
         capacitance = Mathf.Max(value, 1e-12f);
+
+        bool hadDamage = isFailed || stress > 0f;
+
+        isFailed = false;
+        stress = 0f;
         ResetCharge();
+
+        if (hadDamage)
+        {
+            onStressChanged?.Invoke(0f);
+            onRepaired?.Invoke();
+
+            if (_solver == null)
+                _solver = FindAnyObjectByType<CircuitSolver>();
+            if (_solver != null)
+                _solver.Solve();
+        }
     }
 
     public override void ResetState()
@@ -134,7 +264,75 @@ public class CapacitorComponent : CircuitComponent
     {
         V_prev = 0f;
         voltageChange = 0f;
+        current = 0f;
         SetMeasurements(0f, 0f);
+    }
+
+    [ContextMenu("Repair Capacitor")]
+    public void Repair()
+    {
+        bool hadDamage = isFailed || stress > 0f;
+
+        isFailed = false;
+        stress = 0f;
+        ResetCharge();
+
+        if (hadDamage)
+        {
+            onStressChanged?.Invoke(0f);
+            onRepaired?.Invoke();
+
+            if (_solver == null)
+                _solver = FindAnyObjectByType<CircuitSolver>();
+            if (_solver != null)
+                _solver.Solve();
+        }
+    }
+
+    [ContextMenu("Simulate Failure")]
+    public void SimulateFailure()
+    {
+        Fail(voltage > 0f ? "overvoltage" : "reverse polarity");
+    }
+
+    private void Fail(string cause)
+    {
+        if (isFailed) return;
+
+        isFailed = true;
+        stress = 1f;
+
+        float failVoltage = voltage;
+        V_prev = 0f;
+        current = 0f;
+        charge = 0f;
+        voltage = 0f;
+        voltageChange = 0f;
+
+        string detail;
+        if (cause == "overvoltage" && ratedVoltage > 0f)
+        {
+            detail = $"overvoltage ({failVoltage:F1} V across a {ratedVoltage:F0} V rated capacitor)";
+        }
+        else if (cause == "reverse polarity")
+        {
+            detail = $"reverse polarity ({failVoltage:F1} V across a polarized capacitor)";
+        }
+        else
+        {
+            detail = "overstress";
+        }
+
+        Debug.Log($"[Capacitor {GetInstanceID()}] Failed open from {detail}.");
+
+        onVoltageChanged?.Invoke(0f);
+        onStressChanged?.Invoke(1f);
+        onFailed?.Invoke();
+
+        if (_solver == null)
+            _solver = FindAnyObjectByType<CircuitSolver>();
+        if (_solver != null)
+            _solver.Solve();
     }
 
     private void SetMeasurements(float newVoltage, float newCurrent)

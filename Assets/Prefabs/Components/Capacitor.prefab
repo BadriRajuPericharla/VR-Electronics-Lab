@@ -26,7 +26,7 @@ Transform:
   m_GameObject: {fileID: 4405891073776614684}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.005, y: -0.198, z: -0.039}
+  m_LocalPosition: {x: -0.0045, y: -0.34, z: -0.0592}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -59,6 +59,7 @@ MonoBehaviour:
     segmentedColSize: 5
     segmentedColGap: 0.0592
     snapRange: 1
+    snapHeight: 0
     localBounds:
       m_Center: {x: 0, y: 0, z: 0}
       m_Extent: {x: 0, y: 0, z: 0}
@@ -90,7 +91,7 @@ Transform:
   m_GameObject: {fileID: 4954719719083210892}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.006, y: -0.199, z: 0.045}
+  m_LocalPosition: {x: -0.0045, y: -0.34, z: 0.0592}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -123,6 +124,7 @@ MonoBehaviour:
     segmentedColSize: 5
     segmentedColGap: 0.0592
     snapRange: 1
+    snapHeight: 0
     localBounds:
       m_Center: {x: 0, y: 0, z: 0}
       m_Extent: {x: 0, y: 0, z: 0}
@@ -205,6 +207,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 6c06640d5fcb19c4f84ebf8d10f0055f, type: 3}
       insertIndex: -1
       addedObject: {fileID: 2973618533301807487}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 6c06640d5fcb19c4f84ebf8d10f0055f, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 8842196551042387123}
   m_SourcePrefab: {fileID: 100100000, guid: 6c06640d5fcb19c4f84ebf8d10f0055f, type: 3}
 --- !u!1 &94013491214671805 stripped
 GameObject:
@@ -433,7 +438,7 @@ MonoBehaviour:
   - {fileID: 1105425358612499583}
   - {fileID: 621945311681181666}
   isPlaced: 0
-  componentHeightOffset: 0.15
+  componentHeightOffset: 0.2
 --- !u!114 &2973618533301807487
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -450,6 +455,82 @@ MonoBehaviour:
   - {fileID: 1105425358612499583}
   - {fileID: 621945311681181666}
   capacitance: 0.001
+  voltage: 0
+  current: 0
+  charge: 0
+  voltageChange: 0
+  ratedVoltage: 25
+  reverseVoltageLimit: 1
+  overvoltageStressPerSecond: 1
+  reverseStressPerVoltPerSecond: 0.25
+  coolPerSecond: 0.35
+  stress: 0
+  isFailed: 0
+  onVoltageChanged:
+    m_PersistentCalls:
+      m_Calls: []
+  onStressChanged:
+    m_PersistentCalls:
+      m_Calls: []
+  onFailed:
+    m_PersistentCalls:
+      m_Calls: []
+  onRepaired:
+    m_PersistentCalls:
+      m_Calls: []
+--- !u!114 &8842196551042387123
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 94013491214671805}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f056d13754824c719153c2262e7a7afd, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  capacitor: {fileID: 2973618533301807487}
+  bodyRenderer: {fileID: 0}
+  fullScaleVoltage: 5
+  fillFollowSpeed: 6
+  chargingColor: {r: 0.05, g: 0.78, b: 1, a: 1}
+  dischargingColor: {r: 1, g: 0.42, b: 0.08, a: 1}
+  holdingColor: {r: 0.16, g: 0.46, b: 1, a: 1}
+  warningColor: {r: 1, g: 0.09, b: 0.03, a: 1}
+  fillGlow: 1.25
+  fillTint: 0.72
+  edgeGlow: 1.5
+  edgeWidth: 0.06
+  fillSoftness: 0.012
+  chargeMaterial: {fileID: 0}
+  chargeMaterialResource: Capacitor/CapacitorCharge_Mat
+  leadRadius: 0.0048
+  leadTopY: -0.128
+  leadTipY: -0.34
+  leadX: -0.0045
+  leadZPos: 0.0592
+  leadZNeg: -0.0592
+  leadColor: {r: 0.66, g: 0.68, b: 0.72, a: 1}
+  blownMesh: {fileID: 0}
+  blownMaterial: {fileID: 0}
+  blownResourcesPath: Capacitor
+  burstSound: {fileID: 0}
+  burstSoundResource: Capacitor/CapacitorBurst
+  burstSoundVolume: 1
+  soundMinDistance: 0.3
+  soundMaxDistance: 8
+  soundPitch: 1
+  smokePlume: {fileID: 0}
+  microSparks: {fileID: 0}
+  flashLight: {fileID: 0}
+  warningSmokeStart: 0.18
+  warningSparkStart: 0.62
+  ventSmokeSeconds: 6
+  ventSmokeRate: 60
+  ventSmokeInitialBurst: 14
+  flashSeconds: 0.16
+  isBurst: 0
 --- !u!4 &722212465479353607 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 6c06640d5fcb19c4f84ebf8d10f0055f, type: 3}
