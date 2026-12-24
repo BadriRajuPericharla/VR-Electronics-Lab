@@ -7,14 +7,15 @@ using UnityEngine.UI;
 
 /// <summary>
 /// Builds Assets/Scenes/Level01.unity (a full copy of the Lab scene with the guided Experiment 01 HUD)
-/// and adds the Main Menu plaque to the Sandbox Lab scene.
+/// and adds the controller menu shortcut to the Sandbox Lab scene.
 /// </summary>
 public static partial class OpenLabSceneBuilder
 {
     private const float GuideCanvasW = 1320f;
     private const float GuideCanvasH = 940f;
-    private const float HubCanvasW = 380f;
-    private const float HubCanvasH = 112f;
+    private const float GuideDistance = 1.75f;
+    private const float GuideLateralOffset = -0.74f;
+    private const float GuideVerticalOffset = 0.02f;
 
     // ------------------------------------------------------------------ Level01
 
@@ -68,10 +69,11 @@ public static partial class OpenLabSceneBuilder
             Vector3 eye = cam.transform.position;
             Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
             Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-            Vector3 panelPos = eye + fwd * 1.75f - right * 0.74f + Vector3.up * 0.02f;
+            Vector3 panelPos = eye + fwd * GuideDistance + right * GuideLateralOffset + Vector3.up * GuideVerticalOffset;
             Quaternion panelRot = Quaternion.LookRotation(panelPos - eye, Vector3.up);
 
             Canvas canvas = AddWorldCanvas(scene, "Guided Learning Canvas", cam, GuideCanvasW, GuideCanvasH, 0.00112f, panelPos, panelRot, 12);
+            AddUiFollow(canvas, cam, GuideDistance, GuideLateralOffset, GuideVerticalOffset);
             Transform cr = canvas.transform;
 
             // Panel shell.
@@ -144,8 +146,6 @@ public static partial class OpenLabSceneBuilder
             Button toggleButton = NewButton("Toggle Instructions Button", cr, 46f, -846f, 360f, 62f, "ui_btn_ghost", Color.white);
             NewImageSprite("Toggle Icon", toggleButton.transform, 22f, -18f, 26f, 26f, "icon_info", ColCyanSoft);
             TextMeshProUGUI toggleLabel = NewText("Toggle Label", toggleButton.transform, 60f, -18f, 280f, 30f, "Instructions: ON", 21f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
-
-            NewText("Footer Hint", cr, 426f, -864f, 572f, 28f, "Esc = back to gallery   |   Toggle instructions to clear your view", 17f, ColFaint, TextAlignmentOptions.Center, FontStyles.Normal, false);
 
             Button backButton = NewButton("Back To Gallery Button", cr, 1004f, -846f, 230f, 62f, "ui_btn_primary", Color.white);
             NewImageSprite("Back Icon", backButton.transform, 22f, -18f, 26f, 26f, "icon_back", Color.white);
@@ -228,6 +228,16 @@ public static partial class OpenLabSceneBuilder
         return null;
     }
 
+    private static Transform FindSceneTransformByName(Scene scene, string name)
+    {
+        foreach (GameObject root in scene.GetRootGameObjects())
+        {
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name == name) return t;
+        }
+        return null;
+    }
+
     private static void BuildGuidedAccent(Scene scene)
     {
         // A cool cyan "coach ring" in the upper corner of the lab to mark the guided room.
@@ -240,17 +250,17 @@ public static partial class OpenLabSceneBuilder
         AddPointLight(scene, "Guided Cool Rim", null, new Vector3(-1.6f, 2.8f, 1.5f), new Color(0.50f, 0.62f, 1.0f), 1.2f, 4.5f);
     }
 
-    // ------------------------------------------------------------------ Sandbox Lab hub plaque
+    // ------------------------------------------------------------------ Sandbox Lab controller menu shortcut + delete label
 
     private static void BuildLabHub(Scene lab)
     {
-        Log("Adding hub shortcut to Sandbox Lab");
+        Log("Adding controller menu shortcut to Sandbox Lab");
         SceneManager.SetActiveScene(lab);
 
         Camera cam = FindSceneCamera(lab);
         if (cam == null) throw new System.InvalidOperationException("Lab scene has no camera.");
 
-        // Rebuild-safe: remove old generated shortcut objects first.
+        // Rebuild-safe: remove old floating hub plaque objects (the menu no longer floats in the lab).
         RemoveRootIfExists(lab, "Hub Shortcut Controller");
         RemoveRootIfExists(lab, "Lab Hub Canvas Anchor");
         foreach (GameObject root in lab.GetRootGameObjects())
@@ -258,33 +268,77 @@ public static partial class OpenLabSceneBuilder
             if (root.name == "Lab Hub Canvas") Object.DestroyImmediate(root);
         }
 
-        Vector3 eye = cam.transform.position;
-        Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-        Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-        Vector3 hubPos = eye + fwd * 1.96f + right * 0.64f + Vector3.up * 0.30f;
-        Quaternion hubRot = Quaternion.LookRotation(hubPos - eye, Vector3.up);
-
-        Canvas canvas = AddWorldCanvas(lab, "Lab Hub Canvas", cam, HubCanvasW, HubCanvasH, 0.0015f, hubPos, hubRot, 20);
-        Transform cr = canvas.transform;
-
-        Button hubButton = NewButton("Main Menu Plaque", cr, 0f, 0f, HubCanvasW, HubCanvasH, "hub_pill", Color.white);
-        NewImageSprite("Home Icon", hubButton.transform, 30f, -31f, 50f, 50f, "icon_home", ColCyan);
-        NewText("Title", hubButton.transform, 94f, -22f, 230f, 36f, "MAIN MENU", 27f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 2f);
-        NewText("Subtitle", hubButton.transform, 96f, -60f, 250f, 26f, "Return to Hub  /  Esc", 16f, ColCyanSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, false);
-        NewImageSprite("Arrow", hubButton.transform, 328f, -41f, 28f, 28f, "icon_back", ColCyan);
-
+        // No world-space menu plaque: the controller Menu button / M key returns to Main Menu instead.
         GameObject controllerGo = new GameObject("Hub Shortcut Controller");
         SceneManager.MoveGameObjectToScene(controllerGo, lab);
         HubShortcutController logic = controllerGo.AddComponent<HubShortcutController>();
         AudioSource audio = AddUiAudio(controllerGo);
 
-        SetRef(logic, "hubButton", hubButton);
+        SetRef(logic, "hubButton", null);
         SetProp(logic, "escapeReturnsToMenu", true);
+        SetProp(logic, "controllerMenuReturnsToMenu", true);
+        SetProp(logic, "keyboardMReturnsToMenu", true);
         SetRef(logic, "uiAudio", audio);
         SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
+
+        // Keep the shop panel in front of the player the whole time it is open.
+        Transform shopPanel = FindSceneTransformByName(lab, "ShopPanel");
+        if (shopPanel != null)
+        {
+            UIFollowPlayer shopFollow = shopPanel.GetComponent<UIFollowPlayer>();
+            if (shopFollow == null) shopFollow = shopPanel.gameObject.AddComponent<UIFollowPlayer>();
+            SetRef(shopFollow, "playerHead", cam.transform);
+            SetProp(shopFollow, "distance", 1.0f);
+            SetProp(shopFollow, "lateralOffset", 0f);
+            SetProp(shopFollow, "verticalOffset", 0f);
+        }
+
+        BuildDeleteLabelUI(lab, cam);
 
         EditorSceneManager.MarkSceneDirty(lab);
         EditorSceneManager.SaveScene(lab);
         Log("Sandbox Lab hub saved");
+    }
+
+    private static void BuildDeleteLabelUI(Scene lab, Camera cam)
+    {
+        Log("Building delete label UI");
+
+        foreach (GameObject root in lab.GetRootGameObjects())
+        {
+            if (root.name == "Delete Label Canvas") Object.DestroyImmediate(root);
+        }
+
+        GameObject rootGo = new GameObject("Delete Label Canvas", typeof(RectTransform));
+        SceneManager.MoveGameObjectToScene(rootGo, lab);
+        rootGo.layer = UiLayer;
+        RectTransform rt = (RectTransform)rootGo.transform;
+        rt.anchorMin = new Vector2(0.5f, 0.5f);
+        rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = new Vector2(580f, 104f);
+        rt.localScale = Vector3.one * 0.0013f;
+        rt.localPosition = new Vector3(-2.5f, 1.6f, -1.8f);
+        rt.localRotation = Quaternion.identity;
+
+        Canvas canvas = rootGo.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.WorldSpace;
+        canvas.worldCamera = cam;
+        canvas.sortingOrder = 25;
+        canvas.pixelPerfect = false;
+
+        // Compact dark panel with a red accent strip and a single clear prompt.
+        NewImage("Del Label Panel", rt, 0f, 0f, 580f, 104f, "flat_panel", Color.white, true, false);
+        NewImage("Danger Accent", rt, 20f, -20f, 8f, 64f, "solid", ColRed, false, false);
+        NewText("Title", rt, 44f, -28f, 500f, 48f, "Release to Delete", 34f, ColWhite,
+            TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+
+        rootGo.SetActive(false);
+
+        foreach (GameObject root in lab.GetRootGameObjects())
+        {
+            foreach (TriggerRemoveComp trigger in root.GetComponentsInChildren<TriggerRemoveComp>(true))
+                SetRef(trigger, "deleteLabelCanvas", rootGo);
+        }
     }
 }

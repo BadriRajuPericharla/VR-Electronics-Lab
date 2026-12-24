@@ -70,7 +70,15 @@ public class ShopUI : MonoBehaviour
 
     private void PositionPanelInfrontOfThePlayer()
     {
-        if (playerHead == null) return;
+        if (playerHead == null || shopPanel == null) return;
+
+        // The shop panel carries UIFollowPlayer, which keeps it in front of the player
+        // for as long as it stays open. Snap immediately when toggled so there is no drift frame.
+        if (shopPanel.TryGetComponent(out UIFollowPlayer follow))
+        {
+            follow.SnapToPlayer();
+            return;
+        }
 
         Vector3 flatForward = playerHead.forward;
         flatForward.y = 0f;

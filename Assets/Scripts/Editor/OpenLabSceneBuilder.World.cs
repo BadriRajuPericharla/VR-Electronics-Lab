@@ -20,6 +20,7 @@ public static partial class OpenLabSceneBuilder
     private static Material _menuDeck, _menuMetal, _menuMetalDark, _menuOrbCore;
     private static Material _galleryFloor, _galleryStone, _galleryMetal, _galleryBrass, _galleryRunner;
     private static Material _emCyan, _emCyanDim, _emBlue, _emViolet, _emAmber, _emAmberDim, _emWhite;
+    private static Material _menuRoomFloor, _menuRoomWall, _menuRoomTrim;
 
     // Generated meshes.
     private static Mesh _torusUnit, _torusThin, _torusBead, _octaMesh;
@@ -129,6 +130,11 @@ public static partial class OpenLabSceneBuilder
         _emAmber = CreateStandard("Emissive_Amber", Color.white, 0f, 0.5f, new Color(1.0f, 0.52f, 0.12f), 3.2f);
         _emAmberDim = CreateStandard("Emissive_AmberDim", Color.white, 0f, 0.5f, new Color(1.0f, 0.48f, 0.12f), 1.4f);
         _emWhite = CreateStandard("Emissive_White", Color.white, 0f, 0.5f, new Color(0.75f, 0.88f, 1.0f), 2.6f);
+
+        // Simple lit studio room used by the menu scenes.
+        _menuRoomFloor = CreateStandard("Menu_RoomFloor", new Color(0.20f, 0.23f, 0.27f), 0f, 0.28f, Color.black);
+        _menuRoomWall = CreateStandard("Menu_RoomWall", new Color(0.14f, 0.17f, 0.21f), 0f, 0.20f, Color.black);
+        _menuRoomTrim = CreateStandard("Menu_RoomTrim", new Color(0.30f, 0.36f, 0.42f), 0f, 0.35f, Color.black);
     }
 
     // ------------------------------------------------------------------ mesh builders

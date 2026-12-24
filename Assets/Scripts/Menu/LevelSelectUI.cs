@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// Drives the simple experiment-select screen.
-/// Experiment 01 is available; locked experiments show which experiment is locked and why.
+/// Experiment 01 is available; locked experiments show a temporary reason toast only when clicked.
 /// </summary>
 public class LevelSelectUI : MonoBehaviour
 {
@@ -21,9 +21,9 @@ public class LevelSelectUI : MonoBehaviour
     [SerializeField] private GameObject toastObject;
     [SerializeField] private TextMeshProUGUI toastLabel;
     [SerializeField] private float toastDuration = 3f;
-    [Tooltip("Keep the status line on screen and reset it to idleToastText after a locked click.")]
-    [SerializeField] private bool keepToastVisible = true;
-    [SerializeField] private string idleToastText = "Complete Experiment 01 to unlock the remaining experiments.";
+    [Tooltip("Legacy option: keep the status line visible and reset it to idleToastText after a locked click.")]
+    [SerializeField] private bool keepToastVisible = false;
+    [SerializeField] private string idleToastText = "";
 
     [Header("Audio")]
     [SerializeField] private AudioSource uiAudio;
@@ -34,10 +34,10 @@ public class LevelSelectUI : MonoBehaviour
 
     private void Awake()
     {
-        if (toastLabel != null && !string.IsNullOrEmpty(idleToastText))
+        if (toastLabel != null && keepToastVisible && !string.IsNullOrEmpty(idleToastText))
             toastLabel.text = idleToastText;
         if (toastObject != null)
-            toastObject.SetActive(keepToastVisible);
+            toastObject.SetActive(keepToastVisible && toastLabel != null && !string.IsNullOrEmpty(toastLabel.text));
 
         if (experimentOneButton != null) experimentOneButton.onClick.AddListener(OnExperimentOneClicked);
         if (backButton != null) backButton.onClick.AddListener(OnBackClicked);
@@ -77,7 +77,7 @@ public class LevelSelectUI : MonoBehaviour
     private void OnLockedExperimentClicked(int experimentNumber)
     {
         PlayClip(lockedClip);
-        string message = $"Experiment {experimentNumber:00} is locked - complete Experiment 01 first.";
+        string message = $"Exp {experimentNumber} is locked - complete Exp 1 first.";
         if (toastLabel != null) toastLabel.text = message;
 
         if (_toastRoutine != null) StopCoroutine(_toastRoutine);

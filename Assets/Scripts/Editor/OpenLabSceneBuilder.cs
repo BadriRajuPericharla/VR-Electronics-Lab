@@ -15,10 +15,10 @@ using UnityEngine.XR.Interaction.Toolkit;
 ///
 /// Run from the menu: OpenLab VR > Rebuild Menu Scenes.
 /// It creates / refreshes:
-///   Assets/Scenes/MainMenu.unity    (build index 0) - plain black hub, one button panel, About overlay
-///   Assets/Scenes/LevelSelect.unity               - plain black screen, 10 experiment tiles (Exp 01 open, Exp 02-10 locked)
+///   Assets/Scenes/MainMenu.unity    (build index 0) - plain studio backdrop, one button panel, About overlay
+///   Assets/Scenes/LevelSelect.unity               - plain studio backdrop, 10 experiment tiles (Exp 01 open, Exp 02-10 locked)
 ///   Assets/Scenes/Level01.unity                   - Sandbox Lab copy + Guided Experiment 01 HUD
-/// and adds the MAIN MENU return plaque to the existing Assets/Scenes/Lab.unity.
+/// and gives the existing Assets/Scenes/Lab.unity a controller Menu-button / M-key return shortcut.
 ///
 /// The builder never enters Play mode.
 /// </summary>
@@ -193,21 +193,55 @@ public static partial class OpenLabSceneBuilder
         return cam;
     }
 
-    /// <summary>Puts every camera in the active scene on a flat black backdrop (no sky, fog or ambient).</summary>
-    private static void ClearToBlackVoid()
+    /// <summary>
+    /// Gives MainMenu / LevelSelect a calm, minimal studio room around the UI:
+    /// a matte floor and walls plus soft key/fill lighting. This keeps the scene simple
+    /// (no props or interaction) while making controllers/hands clearly visible.
+    /// </summary>
+    private static void SetupMenuStudio(Scene scene, Camera cam)
     {
-        Scene scene = SceneManager.GetActiveScene();
-        foreach (Camera cam in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-        {
-            if (cam.gameObject.scene != scene) continue;
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = Color.black;
-        }
+        SceneManager.SetActiveScene(scene);
+        RemoveRootIfExists(scene, "Menu Studio");
+
+        Transform studio = AddGroup(scene, "Menu Studio", null);
+
+        // Matte room shell. Floor top is at y = 0; the rig's eye sits at 1.62 m.
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Floor", studio,
+            new Vector3(0f, -0.10f, 0f), Quaternion.identity, new Vector3(15f, 0.20f, 15f), _menuRoomFloor);
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Back Wall", studio,
+            new Vector3(0f, 2.5f, 3.7f), Quaternion.identity, new Vector3(15f, 5f, 0.2f), _menuRoomWall);
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Left Wall", studio,
+            new Vector3(-7.4f, 2.5f, -2.5f), Quaternion.identity, new Vector3(0.2f, 5f, 12.4f), _menuRoomWall);
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Right Wall", studio,
+            new Vector3(7.4f, 2.5f, -2.5f), Quaternion.identity, new Vector3(0.2f, 5f, 12.4f), _menuRoomWall);
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Rear Wall", studio,
+            new Vector3(0f, 2.5f, -8.7f), Quaternion.identity, new Vector3(15f, 5f, 0.2f), _menuRoomWall);
+
+        // Subtle trim strip where the back wall meets the floor.
+        AddPrimitive(scene, PrimitiveType.Cube, "Studio Back Trim", studio,
+            new Vector3(0f, 0.08f, 3.58f), Quaternion.identity, new Vector3(14.6f, 0.06f, 0.04f), _menuRoomTrim);
+
+        // Soft lighting so controller models and hands stay clearly visible in VR and in the editor.
+        Light keyLight = AddDirectionalLight(scene, studio, new Vector3(42f, -28f, 0f),
+            new Color(1f, 0.96f, 0.90f), 1.15f, LightShadows.Soft);
+        AddPointLight(scene, "Studio Fill Light", studio, new Vector3(0f, 2.35f, 1.25f),
+            new Color(0.87f, 0.93f, 1f), 1.15f, 8f);
+        AddPointLight(scene, "Studio Hand Fill", studio, new Vector3(0f, 1.95f, -0.15f),
+            new Color(0.80f, 0.88f, 1f), 0.85f, 5f);
+
         RenderSettings.skybox = null;
-        RenderSettings.sun = null;
+        RenderSettings.sun = keyLight;
         RenderSettings.fog = false;
         RenderSettings.ambientMode = AmbientMode.Flat;
-        RenderSettings.ambientLight = Color.black;
+        RenderSettings.ambientLight = new Color(0.40f, 0.44f, 0.50f, 1f);
+        RenderSettings.ambientIntensity = 1f;
+
+        foreach (Camera sceneCamera in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (sceneCamera.gameObject.scene != scene) continue;
+            sceneCamera.clearFlags = CameraClearFlags.SolidColor;
+            sceneCamera.backgroundColor = new Color(0.075f, 0.095f, 0.125f, 1f);
+        }
     }
 
     // ------------------------------------------------------------------ serialized reference helpers

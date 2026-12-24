@@ -7,7 +7,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// Builds Assets/Scenes/MainMenu.unity in the simple shop-style UI language:
-/// a pure black backdrop and one plain dark slate panel with four buttons.
+/// a plain, softly lit studio backdrop and one dark slate panel with four buttons.
 /// </summary>
 public static partial class OpenLabSceneBuilder
 {
@@ -21,10 +21,11 @@ public static partial class OpenLabSceneBuilder
         SceneManager.SetActiveScene(scene);
 
         Camera cam = SetupMenuInfrastructure(scene);
-        ClearToBlackVoid();
+        SetupMenuStudio(scene, cam);
 
-        Canvas canvas = AddWorldCanvas(scene, "MainMenuCanvas", cam, MenuCanvasW, MenuCanvasH, 0.0022f,
-            new Vector3(0f, cam.transform.position.y, 2.3f), Quaternion.identity, 10);
+        Canvas canvas = AddWorldCanvas(scene, "MainMenuCanvas", cam, MenuCanvasW, MenuCanvasH, 0.0021f,
+            new Vector3(0f, cam.transform.position.y, 2.05f), Quaternion.identity, 10);
+        AddUiFollow(canvas, cam, 2.05f, 0f, 0f);
         Transform cr = canvas.transform;
 
         // ---- Single plain panel ----
@@ -34,7 +35,7 @@ public static partial class OpenLabSceneBuilder
         NewImage("Panel", cr, px, py, pw, ph, "flat_panel", Color.white, true, true);
 
         NewText("Title", cr, px + 40f, py - 30f, pw - 80f, 66f, "OpenLab VR", 50f, ColWhite,
-            TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+            TextAlignmentOptions.Center, FontStyles.Bold, false);
 
         float bx = px + 40f;
         float bw = pw - 80f;
@@ -43,7 +44,7 @@ public static partial class OpenLabSceneBuilder
 
         Button sandboxButton = AddMenuButton(cr, "Sandbox Lab Button", "Sandbox Lab", bx, by, bw, bh, 30f);
         by -= bh + gap;
-        Button guidedButton = AddMenuButton(cr, "Guided Levels Button", "Guided Levels", bx, by, bw, bh, 30f);
+        Button guidedButton = AddMenuButton(cr, "Guided Experiments Button", "Guided Experiments", bx, by, bw, bh, 30f);
         by -= bh + gap;
         Button aboutButton = AddMenuButton(cr, "About Button", "About", bx, by, bw, bh, 30f);
         by -= bh + gap;
@@ -78,7 +79,7 @@ public static partial class OpenLabSceneBuilder
     private static Button AddMenuButton(Transform parent, string name, string label, float x, float y, float w, float h, float fontSize)
     {
         Button button = NewButton(name, parent, x, y, w, h, "flat_button", Color.white);
-        TextMeshProUGUI tmp = NewText("Label", button.transform, 0f, 0f, w, h, label, fontSize, ColSoft,
+        TextMeshProUGUI tmp = NewText("Label", button.transform, 0f, 0f, w, h, label, fontSize, ColWhite,
             TextAlignmentOptions.Center, FontStyles.Normal, false);
         StretchCenter(tmp, h);
         return button;
@@ -86,21 +87,24 @@ public static partial class OpenLabSceneBuilder
 
     private static GameObject BuildSimpleAboutOverlay(Transform canvasRoot, out Button closeButton)
     {
-        RectTransform root = NewRect("About Overlay", canvasRoot, 0f, 0f, MenuCanvasW, MenuCanvasH);
+        // Cover the full camera view with the dim layer so the About modal reads like a proper overlay
+        // instead of a dim rectangle with visible hard edges inside the world canvas.
+        RectTransform root = NewRect("About Overlay", canvasRoot, -350f, 100f, MenuCanvasW + 700f, MenuCanvasH + 200f);
         Image dim = root.gameObject.AddComponent<Image>();
-        dim.color = new Color(0f, 0f, 0f, 0.78f);
+        dim.color = new Color(0f, 0f, 0f, 0.72f);
         dim.raycastTarget = true;
 
         const float aw = 820f, ah = 460f;
-        float ax = (MenuCanvasW - aw) * 0.5f;
-        float ay = -(MenuCanvasH - ah) * 0.5f;
+        // Centre the modal against the original 1400 x 900 canvas inside the oversized dim layer.
+        float ax = (MenuCanvasW + 700f - aw) * 0.5f;
+        float ay = -(MenuCanvasH + 200f - ah) * 0.5f;
         NewImage("About Panel", root, ax, ay, aw, ah, "flat_panel", Color.white, true, true);
 
         NewText("Title", root, ax + 40f, ay - 28f, aw - 80f, 60f, "About", 44f, ColWhite,
-            TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+            TextAlignmentOptions.Center, FontStyles.Bold, false);
 
         NewText("Body", root, ax + 40f, ay - 112f, aw - 80f, 220f,
-            "OpenLab VR is a virtual electronics workbench.\n\nSandbox Lab - free build with every component.\nGuided Levels - step-by-step experiments on the breadboard.",
+            "OpenLab VR is a virtual electronics workbench.\n\nSandbox Lab - free build with every component.\nGuided Experiments - step-by-step experiments on the breadboard.",
             27f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 6f);
 
         closeButton = AddMenuButton(root, "Close Button", "Close", ax + aw - 40f - 160f, ay - ah + 36f + 64f, 160f, 64f, 27f);

@@ -206,13 +206,13 @@ public static partial class OpenLabSceneBuilder
         btn.interactable = true;
 
         ColorBlock cb = btn.colors;
-        cb.normalColor = Color.white;
-        cb.highlightedColor = new Color(0.88f, 0.91f, 0.94f, 1f);
-        cb.pressedColor = new Color(0.72f, 0.77f, 0.82f, 1f);
-        cb.selectedColor = Color.white;
+        cb.normalColor = new Color(0.84f, 0.84f, 0.84f, 1f);
+        cb.highlightedColor = new Color(1f, 1f, 1f, 1f);
+        cb.pressedColor = new Color(0.66f, 0.74f, 0.82f, 1f);
+        cb.selectedColor = new Color(0.93f, 0.96f, 1f, 1f);
         cb.disabledColor = new Color(0.45f, 0.45f, 0.45f, 0.65f);
         cb.colorMultiplier = 1f;
-        cb.fadeDuration = 0.08f;
+        cb.fadeDuration = 0.06f;
         btn.colors = cb;
 
         Navigation nav = btn.navigation;
@@ -275,6 +275,21 @@ public static partial class OpenLabSceneBuilder
         go.AddComponent<GraphicRaycaster>();
         go.AddComponent<TrackedDeviceGraphicRaycaster>();
         return canvas;
+    }
+
+    // Keeps a world-space canvas anchor in front of the player at runtime.
+    // Uses yaw-only follow so the panel stays upright and readable regardless of head pitch/roll.
+    private static void AddUiFollow(Canvas canvas, Camera cam, float distance, float lateralOffset, float verticalOffset)
+    {
+        if (canvas == null) return;
+        Transform anchor = canvas.transform.parent != null ? canvas.transform.parent : canvas.transform;
+        UIFollowPlayer follow = anchor.GetComponent<UIFollowPlayer>();
+        if (follow == null) follow = anchor.gameObject.AddComponent<UIFollowPlayer>();
+
+        SetRef(follow, "playerHead", cam != null ? cam.transform : null);
+        SetProp(follow, "distance", distance);
+        SetProp(follow, "lateralOffset", lateralOffset);
+        SetProp(follow, "verticalOffset", verticalOffset);
     }
 
     // Stretches a label across the full width of its parent and vertically centres it.

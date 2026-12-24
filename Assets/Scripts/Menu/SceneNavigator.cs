@@ -4,6 +4,7 @@ using UnityEngine.SceneManagement;
 /// <summary>
 /// Central scene routing for the OpenLab VR menu flow.
 /// Scene names must match the scenes enabled in Build Settings.
+/// Every load goes through the persistent LoadingOverlay (async load + spinner).
 /// </summary>
 public static class SceneNavigator
 {
@@ -20,6 +21,7 @@ public static class SceneNavigator
     public static void Load(string sceneName)
     {
         if (string.IsNullOrEmpty(sceneName)) return;
+        if (LoadingOverlay.IsLoading) return;
 
         if (!Application.CanStreamedLevelBeLoaded(sceneName))
         {
@@ -29,7 +31,7 @@ public static class SceneNavigator
 
         if (SceneManager.GetActiveScene().name == sceneName) return;
 
-        SceneManager.LoadScene(sceneName, LoadSceneMode.Single);
+        LoadingOverlay.LoadScene(sceneName);
     }
 
     public static void Quit()
