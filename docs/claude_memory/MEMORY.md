@@ -1,3 +1,4 @@
 - [User Profile](user_srinu.md) — Srinu's background, goals, and cognitive preferences
 - [Project Tech](project_indexzero_tech.md) — Technical architecture of VR Electronics Lab
 - [Collaboration Rules](feedback_srinu_style.md) — Guidance-first approach and communication style
+- [Testing Issues](testing-issues.md) — Running list of Play-mode findings to fix after testing

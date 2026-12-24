@@ -200,6 +200,10 @@ PrefabInstance:
       propertyPath: m_TagString
       value: Component
       objectReference: {fileID: 0}
+    - target: {fileID: -7511558181221131132, guid: 2409c36dce26ce94a953b24016ad6890, type: 3}
+      propertyPath: m_Materials.Array.data[0]
+      value: 
+      objectReference: {fileID: 2100000, guid: 27ab8f17bab1480995fbf74354cf7808, type: 2}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects:
@@ -231,6 +235,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 2409c36dce26ce94a953b24016ad6890, type: 3}
       insertIndex: -1
       addedObject: {fileID: 7931497979119668842}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 2409c36dce26ce94a953b24016ad6890, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7710293847561029384}
   m_SourcePrefab: {fileID: 100100000, guid: 2409c36dce26ce94a953b24016ad6890, type: 3}
 --- !u!23 &2636469125812455798 stripped
 MeshRenderer:
@@ -539,3 +546,45 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 0.015250325, y: 0.28045225, z: 0.023177624}
   m_Center: {x: -0.0007005334, y: -0.1591065, z: -0.0617733}
+--- !u!114 &7710293847561029384
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4581958263775013027}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f7cf41e60b3a4c449bc9d40d02aa5caf, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  overheatRatio: 0
+  resistor: {fileID: 669063776672833875}
+  bodyRenderer: {fileID: 2636469125812455798}
+  overheatProperty: _OverheatRatio
+  charProperty: _CharAmount
+  burntMesh: {fileID: 0}
+  burntMaterial: {fileID: 0}
+  burntResourcesPath: Resistor
+  emberGlowProperty: _EmberGlow
+  burnoutSound: {fileID: 8300000, guid: 800114c236cb6ca4797e795a45fdac63, type: 3}
+  burnoutSoundVolume: 1
+  soundMinDistance: 0.25
+  soundMaxDistance: 6
+  soundPitch: 1
+  heatGainPerSecond: 0.12
+  coolPerSecond: 0.2
+  smokePlume: {fileID: 0}
+  flameFlash: {fileID: 0}
+  microSparks: {fileID: 0}
+  glowLight: {fileID: 0}
+  smokeStartRatio: 0.25
+  flameStartRatio: 0.65
+  sparkStartRatio: 0.8
+  isBurnedOut: 0
+  burnoutEmissionSeconds: 1.5
+  burnoutGlowSeconds: 2.5
+  OnResistorBurnedOut:
+    m_PersistentCalls:
+      m_Calls: []
+

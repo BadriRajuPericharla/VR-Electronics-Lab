@@ -312,11 +312,17 @@ public class ResisterComponent : CircuitComponent
 
     private void AppyColorCode(float value)
     {
-        if(meshRenderer == null || digitalMaterials == null || digitalMaterials.Length < 10)
+        if (meshRenderer == null || digitalMaterials == null || digitalMaterials.Length < 10)
         {
             Debug.LogWarning($"Resistor Comp: meshRender is not assigned or color palatte is not assigned, materials length: {(digitalMaterials == null ? 0 : digitalMaterials.Length)}");
             return;
         }
+
+        // While the burnt-out visual is swapped in, the body renderer only has
+        // the single charred material. Leave it alone; the VFX controller calls
+        // RefreshColorCode() once it restores the original mesh/materials.
+        if (meshRenderer.sharedMaterials == null || meshRenderer.sharedMaterials.Length <= SLOT_BAND_1)
+            return;
 
         value = Mathf.Max(0.001f, value);
 
@@ -330,7 +336,8 @@ public class ResisterComponent : CircuitComponent
         int multiplierPower = exponent - 1;
 
         Material[] currentMaterials = meshRenderer.materials;
-
+        if (currentMaterials == null || currentMaterials.Length <= SLOT_BAND_1)
+            return;
 
         currentMaterials[SLOT_BAND_1] = digitalMaterials[firstDigit];
         currentMaterials[SLOT_BAND_2] = digitalMaterials[secondDigit];
@@ -343,5 +350,15 @@ public class ResisterComponent : CircuitComponent
         currentMaterials[SLOT_TOLERANCE] = goldMaterial;
 
         meshRenderer.materials = currentMaterials;
+    }
+
+    /// <summary>
+    /// Re-applies the colour bands for the current nominal value. Call this
+    /// after restoring the original body renderer from the burnt-out swap.
+    /// </summary>
+    [ContextMenu("Refresh Colour Code")]
+    public void RefreshColorCode()
+    {
+        AppyColorCode(nominalResistance);
     }
 }

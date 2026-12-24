@@ -13,7 +13,7 @@ public class TriggerRemoveComp : MonoBehaviour
 
     private void Start()
     {
-        deleteLabelCanvas.SetActive(false);
+        if (deleteLabelCanvas != null) deleteLabelCanvas.SetActive(false);
         cam = Camera.main;
     }
 
@@ -46,14 +46,14 @@ public class TriggerRemoveComp : MonoBehaviour
         if (interactable != null && !interactable.isSelected)
         {
             RemoveComponent(comp.gameObject);
-            deleteLabelCanvas.SetActive(false);
+            if (deleteLabelCanvas != null) deleteLabelCanvas.SetActive(false);
         }
 
     }
 
     private void OnTriggerExit(Collider other)
     {
-        deleteLabelCanvas.SetActive(false);
+        if (deleteLabelCanvas != null) deleteLabelCanvas.SetActive(false);
     }
 
     private bool IsHeldComp(Collider other)
