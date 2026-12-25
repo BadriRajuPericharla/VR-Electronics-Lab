@@ -110,6 +110,10 @@ public static partial class OpenLabSceneBuilder
             if (billboard == null) billboard = panelAnchor.AddComponent<WorldBillboard>();
             SetRef(billboard, "playerHead", cam.transform);
 
+            // Smooth show/hide for the whole task panel.
+            UIPanelTransition mainTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
+            SetProp(mainTransition, "deactivateOnHide", true);
+
             Transform cr = canvas.transform;
             Color panelLine = new Color(0.24f, 0.28f, 0.33f, 1f);
 
@@ -127,10 +131,11 @@ public static partial class OpenLabSceneBuilder
             RectTransform instructionsContentRt = NewRect("Instructions Content", instructionsViewRt, 0f, 0f, GuideCanvasW, GuideCanvasH);
 
             NewText("Current Task Label", instructionsContentRt, 40f, -100f, 420f, 18f, "CURRENT TASK", 13f, ColCyan, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-            TextMeshProUGUI taskInstructionLabel = NewText("Task Instruction", instructionsContentRt, 40f, -118f, 800f, 68f,
+            TextMeshProUGUI taskInstructionLabel = NewText("Task Instruction", instructionsContentRt, 40f, -118f, 800f, 130f,
                 "", 23f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, true, 1f);
-            TextMeshProUGUI taskDetailLabel = NewText("Task Detail", instructionsContentRt, 40f, -192f, 800f, 78f,
-                "", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+            // The task text reveals with a typewriter; no separate detail line.
+            TypewriterEffect taskTypewriter = taskInstructionLabel.gameObject.AddComponent<TypewriterEffect>();
+            SetProp(taskTypewriter, "charactersPerSecond", 45f);
 
             // Sibling of the task content, not a child, so hiding the task leaves this note visible.
             TextMeshProUGUI hiddenNote = NewText("Instructions Hidden Note", instructionsViewRt, 40f, -118f, 800f, 110f,
@@ -176,18 +181,30 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI backLabel = NewText("Back Label", backButton.transform, 0f, 0f, 272f, 44f, "Back to Experiments", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
             StretchCenter(backLabel, 44f);
 
-            // ---- Panels that follow the player: Start first, Completion on success ----
+            // ---- Panels that follow the player: Start first, Assistant always, Completion on success ----
             UIFollowPlayer startFollow;
             Button startButton;
+            Button skipButton;
+            TextMeshProUGUI introLabel;
+            TypewriterEffect introTypewriter;
+            UIPanelTransition startTransition;
             GameObject startAnchor = BuildGuidedStartPanel(scene, cam,
-                out startFollow, out startButton);
+                out startFollow, out startButton, out skipButton,
+                out introLabel, out introTypewriter, out startTransition);
 
             UIFollowPlayer completionFollow;
+            Button doItAgainButton;
             Button nextButton;
             Button menuButton;
             TextMeshProUGUI comingSoonLabel;
             GameObject completionAnchor = BuildGuidedCompletionPanel(scene, cam,
-                out completionFollow, out nextButton, out menuButton, out comingSoonLabel);
+                out completionFollow, out doItAgainButton, out nextButton, out menuButton, out comingSoonLabel);
+
+            TextMeshProUGUI assistantTextLabel;
+            TypewriterEffect assistantTypewriter;
+            UIPanelTransition assistantTransition;
+            GameObject assistantAnchor = BuildGuidedAssistantPanel(scene, cam,
+                out assistantTextLabel, out assistantTypewriter, out assistantTransition);
 
             // The experiment begins on the Start panel. The world panel beside the board
             // stays hidden until Start is pressed.
@@ -202,6 +219,10 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "startPanelRoot", startAnchor);
             SetRef(logic, "startFollow", startFollow);
             SetRef(logic, "startButton", startButton);
+            SetRef(logic, "skipButton", skipButton);
+            SetRef(logic, "introLabel", introLabel);
+            SetRef(logic, "introTypewriter", introTypewriter);
+            SetRef(logic, "startTransition", startTransition);
             SetRef(logic, "hubShortcut", FindSceneComponent<HubShortcutController>(scene));
             SetRef(logic, "shopInputHandler", FindSceneComponent<ShopInputHandler>(scene));
 
@@ -211,7 +232,7 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "toggleInstructionsButton", toggleButton);
             SetRef(logic, "toggleInstructionsLabel", toggleLabel);
             SetRef(logic, "taskInstructionLabel", taskInstructionLabel);
-            SetRef(logic, "taskDetailLabel", taskDetailLabel);
+            SetRef(logic, "taskTypewriter", taskTypewriter);
             SetRef(logic, "stepProgressLabel", stepProgressLabel);
             SetRef(logic, "backToGalleryButton", backButton);
 
@@ -230,12 +251,26 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "outcomeTitleLabel", outcomeTitleLabel);
             SetRef(logic, "outcomeBodyLabel", outcomeBodyLabel);
 
+            SetRef(logic, "assistantPanelRoot", assistantAnchor);
+            SetRef(logic, "assistantTextLabel", assistantTextLabel);
+            SetRef(logic, "assistantTypewriter", assistantTypewriter);
+            SetRef(logic, "assistantTransition", assistantTransition);
+            SetProp(logic, "assistantPositiveSeconds", 4f);
+
             SetRef(logic, "mainPanelRoot", panelAnchor);
+            SetRef(logic, "mainTransition", mainTransition);
             SetRef(logic, "completionPanelRoot", completionAnchor);
             SetRef(logic, "completionFollow", completionFollow);
+            SetRef(logic, "doItAgainButton", doItAgainButton);
             SetRef(logic, "nextExperimentButton", nextButton);
             SetRef(logic, "menuButton", menuButton);
             SetRef(logic, "comingSoonLabel", comingSoonLabel);
+            SetProp(logic, "statusCheckInterval", 0.2f);
+
+            SetRef(logic, "uiAudio", audio);
+            SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
+            SetRef(logic, "completeClip", LoadClip(SoundsDir + "/UI_LevelComplete.wav"));
+            SetRef(logic, "lockedClip", LoadClip(SoundsDir + "/UI_Locked.wav"));
             SetProp(logic, "statusCheckInterval", 0.2f);
 
             SetRef(logic, "uiAudio", audio);
@@ -254,7 +289,8 @@ public static partial class OpenLabSceneBuilder
     }
 
     private static GameObject BuildGuidedStartPanel(Scene scene, Camera cam,
-        out UIFollowPlayer follow, out Button startButton)
+        out UIFollowPlayer follow, out Button startButton, out Button skipButton,
+        out TextMeshProUGUI introLabel, out TypewriterEffect introTypewriter, out UIPanelTransition transition)
     {
         Vector3 eye = cam.transform.position;
         Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
@@ -268,6 +304,8 @@ public static partial class OpenLabSceneBuilder
         GameObject anchor = canvas.transform.parent.gameObject;
         follow = anchor.GetComponent<UIFollowPlayer>();
         if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
+        transition = canvas.gameObject.AddComponent<UIPanelTransition>();
+        SetProp(transition, "deactivateOnHide", true);
 
         Transform cr = canvas.transform;
         NewImage("Start Panel", cr, 16f, -16f, 788f, 488f, "flat_panel", Color.white, true, false);
@@ -276,30 +314,31 @@ public static partial class OpenLabSceneBuilder
         NewText("Title", cr, 36f, -46f, 716f, 44f, "Light the LED safely", 32f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
         NewText("Body", cr, 36f, -92f, 716f, 26f, "Build a safe 5 V circuit that lights the LED.", 18f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
 
-        // Components card.
-        Image componentsCard = NewImage("Components Card", cr, 36f, -132f, 348f, 196f, "flat_tile", Color.white, true, false);
-        NewText("Components Header", componentsCard.transform, 16f, -14f, 316f, 18f, "COMPONENTS USED", 13f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.2f);
-        NewText("Components List", componentsCard.transform, 16f, -42f, 316f, 140f,
-            "• 5 V battery\n• 330 Ω resistor\n• LED\n• 2 jumper wires", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 3f);
-
-        // Step-by-step guidance card.
-        Image guidanceCard = NewImage("Guidance Card", cr, 428f, -132f, 348f, 196f, "flat_tile", Color.white, true, false);
-        NewText("Guidance Header", guidanceCard.transform, 16f, -14f, 316f, 18f, "STEP-BY-STEP GUIDANCE", 13f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.2f);
-        NewText("Guidance Body", guidanceCard.transform, 16f, -42f, 316f, 140f,
-            "After you press Start, a panel beside the breadboard shows your current step. It updates in real time as you shop, place parts, and wire the circuit.",
-            16f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        // Intro card with typewriter welcome text.
+        Image introCard = NewImage("Intro Card", cr, 36f, -132f, 716f, 196f, "flat_tile", Color.white, true, false);
+        NewText("Intro Header", introCard.transform, 16f, -14f, 684f, 18f, "BEFORE YOU START", 13f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.2f);
+        introLabel = NewText("Intro Text", introCard.transform, 16f, -42f, 684f, 140f,
+            "", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        introTypewriter = introLabel.gameObject.AddComponent<TypewriterEffect>();
+        SetProp(introTypewriter, "charactersPerSecond", 55f);
 
         NewText("Hint", cr, 36f, -344f, 716f, 22f, "You can turn the step-by-step instructions on or off at any time.", 15f, ColMuted, TextAlignmentOptions.Center, FontStyles.Normal, false);
 
-        startButton = NewButton("Start Button", cr, 36f, -398f, 716f, 56f, "flat_button", Color.white);
-        TextMeshProUGUI startLabel = NewText("Start Label", startButton.transform, 0f, 0f, 716f, 56f, "Start", 22f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        startButton = NewButton("Start Button", cr, 36f, -398f, 552f, 56f, "flat_button", Color.white);
+        TextMeshProUGUI startLabel = NewText("Start Label", startButton.transform, 0f, 0f, 552f, 56f, "Start", 22f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
         StretchCenter(startLabel, 56f);
+
+        // Skip finishes the intro text instantly; the panel stays until Start.
+        skipButton = NewButton("Skip Button", cr, 604f, -398f, 148f, 56f, "flat_button", new Color(0.62f, 0.66f, 0.72f, 1f));
+        TextMeshProUGUI skipLabel = NewText("Skip Label", skipButton.transform, 0f, 0f, 148f, 56f, "Skip", 18f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        StretchCenter(skipLabel, 56f);
 
         return anchor;
     }
 
     private static GameObject BuildGuidedCompletionPanel(Scene scene, Camera cam,
-        out UIFollowPlayer follow, out Button nextButton, out Button menuButton, out TextMeshProUGUI comingSoonLabel)
+        out UIFollowPlayer follow, out Button doItAgainButton, out Button nextButton, out Button menuButton,
+        out TextMeshProUGUI comingSoonLabel)
     {
         Vector3 eye = cam.transform.position;
         Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
@@ -308,29 +347,78 @@ public static partial class OpenLabSceneBuilder
         Vector3 pos = eye + fwd * distance;
         Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
 
-        Canvas canvas = AddWorldCanvas(scene, "Guided Completion Canvas", cam, 760f, 316f, 0.0012f, pos, rot, 18);
+        Canvas canvas = AddWorldCanvas(scene, "Guided Completion Canvas", cam, 760f, 360f, 0.0012f, pos, rot, 18);
         AddUiFollow(canvas, cam, distance, 0f, 0f);
         GameObject anchor = canvas.transform.parent.gameObject;
         follow = anchor.GetComponent<UIFollowPlayer>();
         if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
 
         Transform cr = canvas.transform;
-        NewImage("Completion Panel", cr, 16f, -16f, 728f, 284f, "flat_panel", Color.white, true, false);
+        NewImage("Completion Panel", cr, 16f, -16f, 728f, 328f, "flat_panel", Color.white, true, false);
 
-        NewText("Overline", cr, 40f, -28f, 648f, 20f, "EXPERIMENT 01 COMPLETE", 14f, ColMuted, TextAlignmentOptions.Center, FontStyles.Bold, false, 0f, 1.5f);
-        NewText("Title", cr, 40f, -52f, 648f, 46f, "Experiment complete", 32f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
-        NewText("Body", cr, 40f, -102f, 648f, 28f, "The LED is glowing safely.", 18f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        NewText("Overline", cr, 40f, -30f, 648f, 20f, "EXPERIMENT 01 COMPLETE", 14f, ColCyan, TextAlignmentOptions.Center, FontStyles.Bold, false, 0f, 1.5f);
+        NewText("Title", cr, 40f, -54f, 648f, 46f, "The LED is glowing safely", 30f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        NewText("Body", cr, 40f, -104f, 648f, 28f, "You built a safe circuit and completed the experiment.", 18f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
 
         comingSoonLabel = NewText("Coming Soon", cr, 40f, -134f, 648f, 24f, "Experiment 02 is coming soon.", 16f, ColAmber, TextAlignmentOptions.Center, FontStyles.Bold, false);
         comingSoonLabel.gameObject.SetActive(false);
 
-        nextButton = NewButton("Next Experiment Button", cr, 40f, -208f, 328f, 52f, "flat_button", Color.white);
-        TextMeshProUGUI nextLabel = NewText("Next Label", nextButton.transform, 0f, 0f, 328f, 52f, "Next Experiment", 18f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        doItAgainButton = NewButton("Do It Again Button", cr, 40f, -258f, 208f, 52f, "flat_button", Color.white);
+        TextMeshProUGUI againLabel = NewText("Again Label", doItAgainButton.transform, 0f, 0f, 208f, 52f, "Do It Again", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        StretchCenter(againLabel, 52f);
+
+        nextButton = NewButton("Next Experiment Button", cr, 262f, -258f, 208f, 52f, "flat_button", Color.white);
+        TextMeshProUGUI nextLabel = NewText("Next Label", nextButton.transform, 0f, 0f, 208f, 52f, "Next Experiment", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
         StretchCenter(nextLabel, 52f);
 
-        menuButton = NewButton("Menu Button", cr, 392f, -208f, 328f, 52f, "flat_button", Color.white);
-        TextMeshProUGUI menuLabel = NewText("Menu Label", menuButton.transform, 0f, 0f, 328f, 52f, "Menu", 18f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        menuButton = NewButton("Menu Button", cr, 484f, -258f, 208f, 52f, "flat_button", Color.white);
+        TextMeshProUGUI menuLabel = NewText("Menu Label", menuButton.transform, 0f, 0f, 208f, 52f, "Menu", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
         StretchCenter(menuLabel, 52f);
+
+        anchor.SetActive(false);
+        return anchor;
+    }
+
+    // ------------------------------------------------------------------ assistant panel
+
+    // ASSISTANT PANEL PLACEMENT (customisation):
+    // The assistant canvas follows the player with these offsets, set on its
+    // UIFollowPlayer component at build time. Change them here (or on the
+    // "Guided Assistant Canvas Anchor" object in the Level01 scene) to move it:
+    //   distance      - how far in front of the player's eyes (metres)
+    //   lateralOffset - to the player's right; negative moves it to the left
+    //   verticalOffset - down from the player's eye line (negative = lower)
+    private const float AssistantDistance = 1.35f;
+    private const float AssistantLateral = 0.52f;
+    private const float AssistantVertical = -0.32f;
+
+    private static GameObject BuildGuidedAssistantPanel(Scene scene, Camera cam,
+        out TextMeshProUGUI assistantTextLabel, out TypewriterEffect assistantTypewriter,
+        out UIPanelTransition assistantTransition)
+    {
+        Vector3 eye = cam.transform.position;
+        Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
+        if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
+        Vector3 pos = eye + fwd * AssistantDistance;
+        Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
+
+        Canvas canvas = AddWorldCanvas(scene, "Guided Assistant Canvas", cam, 430f, 190f, 0.0012f, pos, rot, 14);
+        AddUiFollow(canvas, cam, AssistantDistance, AssistantLateral, AssistantVertical);
+        GameObject anchor = canvas.transform.parent.gameObject;
+
+        Transform cr = canvas.transform;
+        NewImage("Assistant Panel", cr, 10f, -10f, 410f, 170f, "flat_panel", Color.white, true, false);
+
+        Image accent = NewImage("Accent", cr, 10f, -10f, 6f, 170f, "solid", new Color(0.52f, 0.87f, 1f, 1f), false, false);
+        NewText("Assistant Header", cr, 34f, -22f, 360f, 16f, "LAB ASSISTANT", 12f, ColCyan, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+
+        assistantTextLabel = NewText("Assistant Text", cr, 34f, -44f, 366f, 122f,
+            "", 16f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        assistantTypewriter = assistantTextLabel.gameObject.AddComponent<TypewriterEffect>();
+        SetProp(assistantTypewriter, "charactersPerSecond", 70f);
+
+        assistantTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
+        SetProp(assistantTransition, "deactivateOnHide", false);
 
         anchor.SetActive(false);
         return anchor;
@@ -400,6 +488,9 @@ public static partial class OpenLabSceneBuilder
         Camera cam = FindSceneCamera(lab);
         if (cam == null) throw new System.InvalidOperationException("Lab scene has no camera.");
 
+        // Daytime sky through the windows + glass panes (Level01 copies this).
+        BuildLabEnvironment(lab, cam);
+
         // Rebuild-safe: remove old floating hub plaque objects (the menu no longer floats in the lab).
         RemoveRootIfExists(lab, "Hub Shortcut Controller");
         RemoveRootIfExists(lab, "Lab Hub Canvas Anchor");
@@ -437,6 +528,10 @@ public static partial class OpenLabSceneBuilder
         }
 
         BuildDeleteLabelUI(lab, cam);
+
+        // Flat-panel restyle of the component shop: keeps every icon and the
+        // shop flow untouched, only the visual skin changes.
+        RestyleShopUI(lab);
 
         EditorSceneManager.MarkSceneDirty(lab);
         EditorSceneManager.SaveScene(lab);
@@ -483,5 +578,170 @@ public static partial class OpenLabSceneBuilder
             foreach (TriggerRemoveComp trigger in root.GetComponentsInChildren<TriggerRemoveComp>(true))
                 SetRef(trigger, "deleteLabelCanvas", rootGo);
         }
+    }
+    // ------------------------------------------------------------------ shop restyle
+
+    /// <summary>
+    /// Re-skins the component shop to match the flat panel/button/tile language of
+    /// the guided panels. Only visuals change: sprites, colours, font sizes and
+    /// layout numbers. Icons and all shop logic stay exactly as they are.
+    /// Covers both the scene objects (ShopCanvas) and the three button prefabs the
+    /// shop instantiates at runtime (category / component / value buttons).
+    /// </summary>
+    private static void RestyleShopUI(Scene lab)
+    {
+        Log("Restyling shop UI to flat panel style");
+
+        Sprite panel = LoadSprite("flat_panel");
+        Sprite button = LoadSprite("flat_button");
+        Sprite tile = LoadSprite("flat_tile");
+        Sprite tileActive = LoadSprite("flat_tile_active");
+        Sprite solid = LoadSprite("solid");
+
+        // Flat palette (matches the guided panels).
+        Color white = new Color(0.95f, 0.975f, 1f, 1f);
+        Color soft = new Color(0.79f, 0.86f, 0.94f, 1f);
+        Color muted = new Color(0.59f, 0.68f, 0.78f, 1f);
+        Color cyan = new Color(0.52f, 0.87f, 1f, 1f);
+
+        // ---------------------------------------------------------------- helpers
+        System.Action<Image, Sprite, Color, bool> setSprite = (img, sprite, color, sliced) =>
+        {
+            if (img == null) return;
+            img.sprite = sprite;
+            img.color = color;
+            img.type = sliced ? Image.Type.Sliced : Image.Type.Simple;
+            img.raycastTarget = true;
+        };
+
+        System.Action<TextMeshProUGUI, float, Color, FontStyles, float> setText = (tmp, size, color, style, spacing) =>
+        {
+            if (tmp == null) return;
+            tmp.fontSize = size;
+            tmp.color = color;
+            tmp.fontStyle = style;
+            tmp.characterSpacing = spacing;
+            tmp.alignment = TextAlignmentOptions.Center;
+        };
+
+        // ---------------------------------------------------------------- scene shop canvas
+        Transform shopPanel = FindSceneTransformByName(lab, "ShopPanel");
+        if (shopPanel != null)
+        {
+            Image panelImg = shopPanel.GetComponent<Image>();
+            setSprite(panelImg, panel, white, true);
+
+            // Panel headers.
+            foreach (TextMeshProUGUI tmp in shopPanel.GetComponentsInChildren<TextMeshProUGUI>(true))
+            {
+                if (tmp.name == "Heading" || tmp.name.Contains("Heading"))
+                {
+                    tmp.fontSize = 22f;
+                    tmp.color = muted;
+                    tmp.fontStyle = FontStyles.Bold;
+                    tmp.alignment = TextAlignmentOptions.Center;
+                    tmp.characterSpacing = 1.2f;
+                    tmp.text = tmp.text.TrimEnd('\n');
+                }
+            }
+
+            // Scroll container backgrounds -> flat tile.
+            foreach (Transform t in shopPanel.GetComponentsInChildren<Transform>(true))
+            {
+                Image img = t.GetComponent<Image>();
+                if (img == null) continue;
+
+                if (t.name == "Viewport" || t.name == "Scrollbar Vertical")
+                    setSprite(img, solid, new Color(0.05f, 0.07f, 0.09f, 0.9f), false);
+                else if (t.name == "Handle")
+                    setSprite(img, solid, new Color(0.30f, 0.38f, 0.48f, 1f), false);
+                else if (t.name.Contains("Scroll View"))
+                    setSprite(img, tile, new Color(0.85f, 0.88f, 0.92f, 1f), true);
+            }
+
+            // Confirm button.
+            Transform confirm = FindSceneTransformByName(lab, "Confirm Btn");
+            if (confirm != null)
+            {
+                setSprite(confirm.GetComponent<Image>(), button, white, true);
+                TextMeshProUGUI confirmTxt = confirm.GetComponentInChildren<TextMeshProUGUI>(true);
+                setText(confirmTxt, 24f, white, FontStyles.Bold, 1.5f);
+            }
+
+            // Selected component label.
+            Transform selected = FindSceneTransformByName(lab, "Selected Component Label");
+            if (selected != null)
+                setText(selected.GetComponent<TextMeshProUGUI>(), 30f, white, FontStyles.Bold, 1f);
+        }
+
+        // ---------------------------------------------------------------- button prefabs
+        RestyleShopButtonPrefab("Assets/Prefabs/UI/Btn Prefabs/CategoryBtnPrefab.prefab",
+            panel, button, tile, tileActive, solid, white, soft, muted, cyan);
+        RestyleShopButtonPrefab("Assets/Prefabs/UI/Btn Prefabs/ComponentBtnPrefab.prefab",
+            panel, button, tile, tileActive, solid, white, soft, muted, cyan);
+        RestyleShopButtonPrefab("Assets/Prefabs/UI/Btn Prefabs/ValueBtnPrefab.prefab",
+            panel, button, tile, tileActive, solid, white, soft, muted, cyan);
+    }
+
+    private static void RestyleShopButtonPrefab(string prefabPath,
+        Sprite panel, Sprite button, Sprite tile, Sprite tileActive, Sprite solid,
+        Color white, Color soft, Color muted, Color cyan)
+    {
+        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+        if (prefab == null)
+        {
+            Debug.LogWarning("[OpenLabBuilder] Shop prefab not found: " + prefabPath);
+            return;
+        }
+
+        Image bg = prefab.GetComponent<Image>();
+        bool isValue = prefabPath.Contains("ValueBtnPrefab");
+
+        if (bg != null)
+        {
+            bg.sprite = isValue ? button : tile;
+            bg.color = white;
+            bg.type = Image.Type.Sliced;
+            bg.raycastTarget = true;
+        }
+
+        Button btn = prefab.GetComponent<Button>();
+        if (btn != null)
+        {
+            btn.targetGraphic = bg;
+            ColorBlock cb = btn.colors;
+            cb.normalColor = new Color(0.84f, 0.84f, 0.84f, 1f);
+            cb.highlightedColor = new Color(1f, 1f, 1f, 1f);
+            cb.pressedColor = new Color(0.66f, 0.74f, 0.82f, 1f);
+            cb.selectedColor = new Color(0.93f, 0.96f, 1f, 1f);
+            cb.disabledColor = new Color(0.45f, 0.45f, 0.45f, 0.65f);
+            cb.colorMultiplier = 1f;
+            cb.fadeDuration = 0.06f;
+            btn.colors = cb;
+        }
+
+        // Text child: keep names ('txt'), restyle type.
+        foreach (TextMeshProUGUI tmp in prefab.GetComponentsInChildren<TextMeshProUGUI>(true))
+        {
+            if (isValue)
+            {
+                tmp.fontSize = 26f;
+                tmp.color = white;
+            }
+            else if (prefabPath.Contains("ComponentBtnPrefab"))
+            {
+                tmp.fontSize = 24f;
+                tmp.color = soft;
+            }
+            else // Category
+            {
+                tmp.fontSize = 28f;
+                tmp.color = white;
+                tmp.fontStyle = FontStyles.Bold;
+                tmp.characterSpacing = 1f;
+            }
+        }
+
+        EditorUtility.SetDirty(prefab);
     }
 }

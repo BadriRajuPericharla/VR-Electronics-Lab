@@ -4,40 +4,56 @@ using UnityEngine.Rendering;
 using UnityEngine.XR.Interaction.Toolkit;
 
 /// <summary>
-/// Flexible placement for a battery on the top surface of the breadboard.
+/// Places a battery on the blank strips of the breadboard.
 ///
-/// While the player holds the battery, the component projects its current
-/// orientation onto the breadboard's top surface and validates the footprint:
-/// it must fit inside the board and must not overlap another placed component.
-/// A green/red hologram preview shows the result. Releasing over a valid spot
-/// seats the battery on the surface and activates it; releasing anywhere else
-/// leaves it unplaced and electrically inert.
+/// While the battery is held near the board, this component previews it
+/// standing upright inside the nearest hole-free strip (the blank channel
+/// between the breadboard's hole rows). The preview is seated flush on the
+/// board top, aligned with the board axes and clear of every hole, so the
+/// battery never floats, tilts or covers a hole. Releasing over a valid spot
+/// seats the battery there and activates it; releasing anywhere else leaves
+/// it unplaced and electrically inert.
 /// </summary>
 [DisallowMultipleComponent]
 public class BatteryPlacement : MonoBehaviour
 {
     [Header("Placement")]
-    [Tooltip("Gap kept between the bottom of the battery and the breadboard top.")]
-    public float surfaceGap = 0.004f;
+    [Tooltip("Gap kept between the bottom of the battery and the breadboard top. Keep this tiny so the battery visibly touches the board.")]
+    public float surfaceGap = 0.0005f;
 
     [Tooltip("Extra clearance required around already placed components.")]
     public float clearance = 0.008f;
 
-    [Tooltip("How far beyond the board edge the footprint may be before the preview hides.")]
-    public float previewEdgeMargin = 0.18f;
+    [Tooltip("How far beyond the board outline the battery may be held and still show a preview.")]
+    public float previewEdgeMargin = 0.25f;
 
     [Tooltip("Maximum height above the breadboard at which a release still places the battery.")]
     public float maxPlaceHeight = 0.45f;
 
+    [Tooltip("Clearance kept between the battery footprint and every breadboard hole.")]
+    public float holeMargin = 0.015f;
+
+    [Tooltip("Clearance kept between the battery footprint and the board edge.")]
+    public float edgeInset = 0.01f;
+
     [Header("Preview")]
     [Range(0.1f, 0.9f)] public float previewAlpha = 0.4f;
+
+    // The battery prefab is modelled standing along its local Z axis with the
+    // terminals on top. Rotating 270 degrees around X stands it upright with
+    // its broad face toward the player and its root origin on the board top.
+    private static readonly Quaternion UprightRotation = Quaternion.Euler(270f, 0f, 0f);
 
     private BatteryComponent battery;
     private XRGrabInteractable grab;
     private BreadboardManager breadboard;
 
     private bool hasBoard;
-    private Bounds boardSurface;
+    private Bounds boardSurface;       // world-space bounds of the board meshes
+    private Bounds boardLocalBounds;   // board extents in breadboard-local space
+
+    private bool hasChannels;
+    private readonly List<Vector2> channels = new List<Vector2>(); // free X intervals in board-local space
 
     private bool hasLocalBounds;
     private Bounds localBounds;
@@ -147,16 +163,28 @@ public class BatteryPlacement : MonoBehaviour
 
     // ------------------------------------------------------------------ placement math
 
+    private Transform BoardRoot
+    {
+        get
+        {
+            if (breadboard == null) breadboard = FindAnyObjectByType<BreadboardManager>();
+            if (breadboard == null) return null;
+            return breadboard.breadboardRoot != null ? breadboard.breadboardRoot : breadboard.transform;
+        }
+    }
+
     private bool EnsureBoard()
     {
         if (hasBoard && boardSurface.size.x > 0.0001f && boardSurface.size.z > 0.0001f) return true;
 
-        if (breadboard == null) breadboard = FindAnyObjectByType<BreadboardManager>();
-        if (breadboard == null) return false;
+        Transform root = BoardRoot;
+        if (root == null) return false;
 
-        Transform root = breadboard.breadboardRoot != null ? breadboard.breadboardRoot : breadboard.transform;
         bool has = false;
-        Bounds bounds = new Bounds(root.position, Vector3.zero);
+        Bounds worldBounds = new Bounds(root.position, Vector3.zero);
+        bool hasLocal = false;
+        Bounds local = new Bounds(Vector3.zero, Vector3.zero);
+        Matrix4x4 worldToBoard = root.worldToLocalMatrix;
 
         Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
         foreach (Renderer renderer in renderers)
@@ -168,17 +196,39 @@ public class BatteryPlacement : MonoBehaviour
 
             if (!has)
             {
-                bounds = renderer.bounds;
+                worldBounds = renderer.bounds;
                 has = true;
             }
             else
             {
-                bounds.Encapsulate(renderer.bounds);
+                worldBounds.Encapsulate(renderer.bounds);
+            }
+
+            Vector3 min = renderer.bounds.min;
+            Vector3 max = renderer.bounds.max;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 corner = new Vector3(
+                    (i & 1) == 0 ? min.x : max.x,
+                    (i & 2) == 0 ? min.y : max.y,
+                    (i & 4) == 0 ? min.z : max.z);
+                Vector3 localPoint = worldToBoard.MultiplyPoint3x4(corner);
+                if (!hasLocal)
+                {
+                    local = new Bounds(localPoint, Vector3.zero);
+                    hasLocal = true;
+                }
+                else
+                {
+                    local.Encapsulate(localPoint);
+                }
             }
         }
 
         if (!has) return false;
-        boardSurface = bounds;
+
+        boardSurface = worldBounds;
+        if (hasLocal) boardLocalBounds = local;
         hasBoard = true;
         return true;
     }
@@ -253,6 +303,96 @@ public class BatteryPlacement : MonoBehaviour
         return true;
     }
 
+    /// <summary>
+    /// Builds the list of free strips (channels) between the breadboard's hole
+    /// rows. The battery stands inside a channel, so its footprint never covers
+    /// a hole. A channel is only kept when it is wide enough for the battery.
+    /// </summary>
+    private void EnsureChannels()
+    {
+        if (hasChannels) return;
+        channels.Clear();
+
+        if (!EnsureBoard() || !EnsureLocalBounds()) return;
+
+        Transform root = BoardRoot;
+        if (root == null) return;
+
+        float footprintHalfX = localBounds.extents.x;
+        float minWidth = footprintHalfX * 2f + 0.004f; // 2 mm breathing room each side
+        float boardMinX = boardLocalBounds.min.x + edgeInset;
+        float boardMaxX = boardLocalBounds.max.x - edgeInset;
+        if (boardMaxX <= boardMinX) { hasChannels = true; return; }
+
+        List<Vector2> bands = new List<Vector2>();
+        if (breadboard != null)
+        {
+            GridRegion[] regions =
+            {
+                breadboard.topPowerRail,
+                breadboard.mainAreaUpper,
+                breadboard.mainAreaLower,
+                breadboard.bottomPowerRail
+            };
+
+            foreach (GridRegion region in regions)
+            {
+                if (region == null || region.rows <= 0) continue;
+
+                Vector3 origin = region.localOrigin;
+                if (region.originMaker != null)
+                    origin = root.InverseTransformPoint(region.originMaker.position);
+
+                float x0 = origin.x;
+                float x1 = origin.x + (region.rows - 1) * region.rowSpacing;
+                float min = Mathf.Min(x0, x1) - holeMargin;
+                float max = Mathf.Max(x0, x1) + holeMargin;
+                bands.Add(new Vector2(min, max));
+            }
+        }
+
+        bands.Sort((a, b) => a.x.CompareTo(b.x));
+
+        // Merge overlapping bands so the gaps between them are clean channels.
+        List<Vector2> merged = new List<Vector2>();
+        foreach (Vector2 band in bands)
+        {
+            if (merged.Count == 0)
+            {
+                merged.Add(band);
+                continue;
+            }
+            Vector2 last = merged[merged.Count - 1];
+            if (band.x <= last.y)
+                merged[merged.Count - 1] = new Vector2(last.x, Mathf.Max(last.y, band.y));
+            else
+                merged.Add(band);
+        }
+
+        if (merged.Count == 0)
+        {
+            // No grid info available: use the whole board surface.
+            if (boardMaxX - boardMinX >= minWidth)
+                channels.Add(new Vector2(boardMinX, boardMaxX));
+            hasChannels = true;
+            return;
+        }
+
+        float cursor = boardMinX;
+        foreach (Vector2 band in merged)
+        {
+            float gapMax = Mathf.Min(band.x, boardMaxX);
+            if (gapMax - cursor >= minWidth)
+                channels.Add(new Vector2(cursor, gapMax));
+            cursor = Mathf.Max(cursor, band.y);
+            if (cursor >= boardMaxX) break;
+        }
+        if (boardMaxX - cursor >= minWidth)
+            channels.Add(new Vector2(cursor, boardMaxX));
+
+        hasChannels = true;
+    }
+
     private bool TryComputeCandidate(out Vector3 rootPos, out Quaternion rootRot, out bool valid)
     {
         rootPos = transform.position;
@@ -260,56 +400,78 @@ public class BatteryPlacement : MonoBehaviour
         valid = false;
 
         if (!EnsureBoard() || !EnsureLocalBounds()) return false;
+        EnsureChannels();
+        if (channels.Count == 0) return false;
 
-        Quaternion rot = transform.rotation;
-        Vector3 rotatedCenterOffset = rot * localBounds.center;
-        Vector3 currentCenter = transform.position + rotatedCenterOffset;
+        Transform root = BoardRoot;
+        if (root == null) return false;
+
+        // Track the held battery's visual centre so the preview follows the
+        // part the player is actually holding.
+        Vector3 heldCenter = transform.position + transform.rotation * localBounds.center;
         float surfaceY = boardSurface.max.y;
 
         // Only preview while the battery is being held near the board, not
         // while it is still across the room or below the work surface.
-        if (currentCenter.y < surfaceY - 0.1f || currentCenter.y > surfaceY + maxPlaceHeight)
+        if (heldCenter.y < surfaceY - 0.1f || heldCenter.y > surfaceY + maxPlaceHeight)
             return false;
 
-        float dx = 0f;
-        if (currentCenter.x < boardSurface.min.x) dx = boardSurface.min.x - currentCenter.x;
-        else if (currentCenter.x > boardSurface.max.x) dx = currentCenter.x - boardSurface.max.x;
+        Vector3 localHeld = root.InverseTransformPoint(heldCenter);
 
-        float dz = 0f;
-        if (currentCenter.z < boardSurface.min.z) dz = boardSurface.min.z - currentCenter.z;
-        else if (currentCenter.z > boardSurface.max.z) dz = currentCenter.z - boardSurface.max.z;
+        float outX = 0f;
+        if (localHeld.x < boardLocalBounds.min.x) outX = boardLocalBounds.min.x - localHeld.x;
+        else if (localHeld.x > boardLocalBounds.max.x) outX = localHeld.x - boardLocalBounds.max.x;
 
-        if (Mathf.Sqrt(dx * dx + dz * dz) > previewEdgeMargin) return false;
+        float outZ = 0f;
+        if (localHeld.z < boardLocalBounds.min.z) outZ = boardLocalBounds.min.z - localHeld.z;
+        else if (localHeld.z > boardLocalBounds.max.z) outZ = localHeld.z - boardLocalBounds.max.z;
 
-        Vector3 extents = localBounds.extents;
-        Vector3 worldExtents = AbsRotate(rot, extents);
+        if (Mathf.Sqrt(outX * outX + outZ * outZ) > previewEdgeMargin) return false;
+
+        // Snap across the board width into the nearest hole-free channel.
+        Vector2 bestChannel = channels[0];
+        float bestDistance = float.MaxValue;
+        for (int i = 0; i < channels.Count; i++)
+        {
+            Vector2 channel = channels[i];
+            float distance = localHeld.x < channel.x
+                ? channel.x - localHeld.x
+                : (localHeld.x > channel.y ? localHeld.x - channel.y : 0f);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                bestChannel = channel;
+            }
+        }
+        if (bestDistance > previewEdgeMargin) return false;
+
+        float snapX = (bestChannel.x + bestChannel.y) * 0.5f;
+
+        // Slide freely along the channel, staying inside the board edges.
+        float halfZ = localBounds.extents.y;
+        float minZ = boardLocalBounds.min.z + edgeInset + halfZ;
+        float maxZ = boardLocalBounds.max.z - edgeInset - halfZ;
+        if (minZ > maxZ) return false;
+        float snapZ = Mathf.Clamp(localHeld.z, minZ, maxZ);
+
+        rootRot = root.rotation * UprightRotation;
+
+        Vector3 boardPoint = root.TransformPoint(new Vector3(snapX, 0f, snapZ));
+        Vector3 rotatedCenterOffset = rootRot * localBounds.center;
+        Vector3 worldExtents = AbsRotate(rootRot, localBounds.extents);
 
         rootPos = new Vector3(
-            currentCenter.x - rotatedCenterOffset.x,
+            boardPoint.x,
             surfaceY + surfaceGap - rotatedCenterOffset.y + worldExtents.y,
-            currentCenter.z - rotatedCenterOffset.z);
-        rootRot = rot;
+            boardPoint.z);
 
         Vector3 candidateCenter = rootPos + rotatedCenterOffset;
-        float minX = candidateCenter.x - worldExtents.x;
-        float maxX = candidateCenter.x + worldExtents.x;
-        float minZ = candidateCenter.z - worldExtents.z;
-        float maxZ = candidateCenter.z + worldExtents.z;
-
-        const float edgeInset = 0.004f;
-        bool insideBoard =
-            minX >= boardSurface.min.x + edgeInset && maxX <= boardSurface.max.x - edgeInset &&
-            minZ >= boardSurface.min.z + edgeInset && maxZ <= boardSurface.max.z - edgeInset;
-
-        if (!insideBoard)
-        {
-            valid = false;
-            return true;
-        }
-
         Bounds footprint = new Bounds(
-            new Vector3(candidateCenter.x, candidateCenter.y, candidateCenter.z),
-            new Vector3(worldExtents.x * 2f + clearance, worldExtents.y * 2f + clearance, worldExtents.z * 2f + clearance));
+            candidateCenter,
+            new Vector3(
+                worldExtents.x * 2f + clearance * 2f,
+                worldExtents.y * 2f + clearance * 2f,
+                worldExtents.z * 2f + clearance * 2f));
 
         valid = !OverlapsPlacedComponents(footprint);
         return true;

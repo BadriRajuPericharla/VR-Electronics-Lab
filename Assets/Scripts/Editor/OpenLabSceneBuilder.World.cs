@@ -21,6 +21,7 @@ public static partial class OpenLabSceneBuilder
     private static Material _galleryFloor, _galleryStone, _galleryMetal, _galleryBrass, _galleryRunner;
     private static Material _emCyan, _emCyanDim, _emBlue, _emViolet, _emAmber, _emAmberDim, _emWhite;
     private static Material _menuRoomFloor, _menuRoomWall, _menuRoomTrim;
+    private static Material _labSky;
 
     // Generated meshes.
     private static Mesh _torusUnit, _torusThin, _torusBead, _octaMesh;
@@ -135,6 +136,13 @@ public static partial class OpenLabSceneBuilder
         _menuRoomFloor = CreateStandard("Menu_RoomFloor", new Color(0.20f, 0.23f, 0.27f), 0f, 0.28f, Color.black);
         _menuRoomWall = CreateStandard("Menu_RoomWall", new Color(0.14f, 0.17f, 0.21f), 0f, 0.20f, Color.black);
         _menuRoomTrim = CreateStandard("Menu_RoomTrim", new Color(0.30f, 0.36f, 0.42f), 0f, 0.35f, Color.black);
+
+        // Daytime sky for the Lab / Level01 classroom windows.
+        _labSky = CreateSky("OpenLab_LabSky",
+            top: new Color(0.22f, 0.46f, 0.78f),
+            horizon: new Color(0.72f, 0.84f, 0.95f),
+            bottom: new Color(0.55f, 0.62f, 0.66f),
+            horizonGlow: 1.1f, starScale: 150f, starThreshold: 0.99999f, starBrightness: 0f, exposure: 1.0f);
     }
 
     // ------------------------------------------------------------------ mesh builders
@@ -374,6 +382,75 @@ public static partial class OpenLabSceneBuilder
 
     private static Renderer AddEmissiveBox(Scene scene, string name, Transform parent, Vector3 pos, Quaternion rot, Vector3 scale, Material mat)
         => AddPrimitive(scene, PrimitiveType.Cube, name, parent, pos, rot, scale, mat).GetComponent<Renderer>();
+    // ------------------------------------------------------------------ Lab environment: daytime sky + window glass
+
+    /// <summary>
+    /// Gives the Lab / Level01 classroom a daytime sky seen through the windows
+    /// and makes the window panes act like glass. Runs as part of BuildLabHub, so
+    /// the Level01 copy inherits everything automatically.
+    /// </summary>
+    private static void BuildLabEnvironment(Scene lab, Camera cam)
+    {
+        Log("Building lab environment (sky + window glass)");
+
+        // Daytime skybox: soft blue gradient with a pale horizon.
+        RenderSettings.skybox = _labSky;
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.50f, 0.58f, 0.68f);
+        RenderSettings.ambientIntensity = 1.05f;
+        RenderSettings.fog = false;
+
+        // Turn the opaque white window panes into glass so the sky shows through.
+        foreach (GameObject root in lab.GetRootGameObjects())
+        {
+            if (root.name != "LabRoom") continue;
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] mats = r.sharedMaterials;
+                bool changed = false;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    Material m = mats[i];
+                    if (m == null || m.shader == null) continue;
+                    if (m.shader.name != "Standard") continue;
+                    if (m.name != "MI_Window2" && m.name != "glass") continue;
+
+                    string assetPath = AssetDatabase.GetAssetPath(m);
+                    if (string.IsNullOrEmpty(assetPath)) continue; // skip scene-only materials
+
+                    m.SetFloat("_Mode", 3f); // Transparent
+                    m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    m.SetInt("_ZWrite", 0);
+                    m.DisableKeyword("_ALPHATEST_ON");
+                    m.EnableKeyword("_ALPHABLEND_ON");
+                    m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                    m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+
+                    Color c = m.color;
+                    c.a = m.name == "glass" ? 0.22f : 0.16f;
+                    m.color = c;
+
+                    if (m.HasProperty("_EmissionColor"))
+                    {
+                        m.DisableKeyword("_EMISSION");
+                        m.SetColor("_EmissionColor", Color.black);
+                        m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+                    }
+
+                    EditorUtility.SetDirty(m);
+                    changed = true;
+                }
+                if (changed)
+                {
+                    r.sharedMaterials = mats;
+                    EditorUtility.SetDirty(r);
+                }
+            }
+        }
+        AssetDatabase.SaveAssets();
+    }
+
 
     // ------------------------------------------------------------------ MainMenu: Holo-Deck environment
 

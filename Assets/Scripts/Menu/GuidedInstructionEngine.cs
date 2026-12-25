@@ -14,6 +14,20 @@ public sealed class GuidedInstruction
 
     /// <summary>Per-step progress for the plan checklist. Recomputed from live lab state every refresh.</summary>
     public bool[] StepDone;
+
+    // ---------------------------------------------------------------- assistant feedback
+    // The assistant panel shows these when the player does something other than
+    // the current task (corrective) or does the right thing (positive). Both are
+    // optional; when empty the assistant panel stays hidden.
+
+    /// <summary>Corrective note: shown while the player is doing something that will not work.</summary>
+    public string AssistantCorrective;
+
+    /// <summary>Positive note: shown briefly when the player does the right thing.</summary>
+    public string AssistantPositive;
+
+    /// <summary>Hint the assistant can add on top of a corrective note (small second line).</summary>
+    public string AssistantHint;
 }
 
 /// <summary>
@@ -82,7 +96,76 @@ public sealed class GuidedInstructionEngine
         GuidedInstruction result = EvaluateCore(c);
         result.StepIndex = Mathf.Clamp(result.StepIndex, 0, StepCount - 1);
         result.StepDone = BuildStepDone(c, result);
+        EvaluateAssistant(c, result);
         return result;
+    }
+
+    // ------------------------------------------------------------------ assistant panel
+
+    /// <summary>
+    /// Fills the assistant feedback fields. Corrective messages fire when the
+    /// player owns/holds something that will not work for this experiment;
+    /// positive messages fire on meaningful progress (a needed part owned,
+    /// a part placed, wiring complete, LED glowing).
+    /// </summary>
+    private void EvaluateAssistant(Context c, GuidedInstruction result)
+    {
+        // Wrong battery: only warn once the player actually owns one that is not 5V.
+        if (c.Battery != null && !IsPreferredBattery(c.Battery) && !c.NeedsBattery)
+        {
+            result.AssistantCorrective = "That " + FormatVolts(c.Battery.batteryVoltage) +
+                " battery is too strong for this LED. Swap it for a 5 V battery from the shop.";
+            result.AssistantHint = "Delete the strong battery in the delete bin, then shop: Power > Battery > 5v > Spawn.";
+        }
+        else if (c.Battery != null && !IsPreferredBattery(c.Battery) && c.NeedsBattery)
+        {
+            // NeedsBattery already covers "no battery or wrong battery"; keep the
+            // assistant quiet here because the main task already says it.
+            result.AssistantCorrective = "";
+        }
+
+        // Wrong resistor value: owned but not 330.
+        if (c.Resistor != null && !IsPreferredResistor(c.Resistor))
+        {
+            string ohms = FormatOhms(c.Resistor.nominalResistance);
+            if (Mathf.Approximately(c.Resistor.nominalResistance, 0f))
+            {
+                result.AssistantCorrective = "That resistor is a dead short. It cannot protect the LED. Get a 330 \u2126 resistor instead.";
+            }
+            else
+            {
+                result.AssistantCorrective = "Careful: your " + ohms + " resistor is not the recommended 330 \u2126 for this LED.";
+                result.AssistantHint = "330 \u2126 keeps the LED current around 9 mA with the 5 V battery \u2014 safely below its 20 mA limit.";
+            }
+        }
+
+        // Extra parts the experiment does not need.
+        if (c.Capacitors != null && c.Capacitors.Length > 0 && !result.Completed)
+        {
+            result.AssistantCorrective = "A capacitor is not needed for this experiment. You can delete it in the bin.";
+            result.AssistantHint = "This experiment needs: 5 V battery, 330 \u2126 resistor, LED and 2 jumper wires.";
+        }
+
+        // Reversed LED warning is already the main-panel warning; give the
+        // assistant a supportive nudge instead of a second warning.
+        // Positive milestones.
+        if (string.IsNullOrEmpty(result.AssistantCorrective))
+        {
+            bool[] done = result.StepDone;
+            if (done != null && done.Length == StepCount)
+            {
+                if (done[4] && result.Completed)
+                    result.AssistantPositive = "Perfect \u2014 the LED is glowing safely. Well done!";
+                else if (done[3])
+                    result.AssistantPositive = "Wiring complete. Now flip the battery switch on.";
+                else if (done[2])
+                    result.AssistantPositive = "Parts placed. Now connect the two jumper wires.";
+                else if (done[1])
+                    result.AssistantPositive = "Battery placed. Next: the LED and resistor.";
+                else if (done[0])
+                    result.AssistantPositive = "All parts owned. Now place the battery on the breadboard.";
+            }
+        }
     }
 
     private GuidedInstruction EvaluateCore(Context c)
@@ -100,12 +183,12 @@ public sealed class GuidedInstructionEngine
         if (batteryHeld)
         {
             return Msg(1, "Move the battery over an empty spot on the breadboard.",
-                "Keep holding the trigger. The hologram preview turns green on a free spot and red where the spot is blocked or off the board. Release the trigger to place the battery.");
+                "Keep holding the trigger. The preview snaps the battery upright into the free strip between the breadboard rows. It turns green on a free spot and red where another part is in the way. Release the trigger to place the battery.");
         }
         if (!c.BatteryPlaced)
         {
             string batteryText = FormatVolts(c.Battery.batteryVoltage) + " battery";
-            string detail = "Grab the battery by its body, hold it over a free spot on the breadboard until the hologram preview turns green, then release the trigger.";
+            string detail = "Grab the battery by its body, hold it over the free strip of the breadboard until the hologram preview turns green, then release the trigger.";
             if (Mathf.Abs(c.Battery.batteryVoltage - PreferredBatteryVoltage) > 0.1f)
                 detail += " 5 V is recommended for this experiment.";
             return Msg(1, "Pick up the " + batteryText + " and place it on the breadboard.", detail);

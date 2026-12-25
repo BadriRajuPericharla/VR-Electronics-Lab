@@ -1,13 +1,25 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.XR.Interaction.Toolkit;
 
 /// <summary>
 /// Guided Learning - Experiment 01 ("Light the LED safely").
-/// Drives the world-placed instruction panel beside the breadboard:
-/// live step-by-step guidance, instructions toggle, pre-failure warnings
-/// (reversed LED / over-current), Troubleshoot hints, Run Anyway outcomes,
-/// and the completion panel.
+///
+/// Panels:
+///   Start panel      - follows the player, typewriter intro, Skip + Start buttons.
+///   Task panel       - fixed beside the breadboard; shows only the current task
+///                      with a typewriter reveal; footer keeps the Instructions
+///                      toggle and Back to Experiments buttons.
+///   Assistant panel   - small follow panel on the player's lower right that
+///                      speaks up when the player does something other than the
+///                      task (wrong part, extra part) and celebrates progress.
+///   Warning / Outcome - views inside the task panel with smooth crossfades.
+///   Completion panel  - fixed in front of the player once; Do It Again reloads
+///                      the experiment, Next Experiment (coming soon) and Menu.
+///
+/// Before Start everything is gated: shop, menu shortcut, locomotion and the
+/// circuit evaluation are all off.
 /// </summary>
 public class GuidedLevelController : MonoBehaviour
 {
@@ -15,17 +27,24 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private GameObject startPanelRoot;
     [SerializeField] private UIFollowPlayer startFollow;
     [SerializeField] private Button startButton;
-    [SerializeField] private HubShortcutController hubShortcut;
-    [SerializeField] private ShopInputHandler shopInputHandler;
+    [SerializeField] private Button skipButton;
+    [SerializeField] private TextMeshProUGUI introLabel;
+    [SerializeField] private TypewriterEffect introTypewriter;
+    [SerializeField] private UIPanelTransition startTransition;
+    [SerializeField] private string introText =
+        "Welcome to Experiment 01. In this lab you will build a real circuit: a 5 V battery, a 330 \u2126 resistor, an LED and two jumper wires. " +
+        "Watch this panel for your current task. If you pick something the circuit does not need, your lab assistant will let you know.";
 
-    [Header("Instructions")]
+    [Header("Task Panel")]
+    [SerializeField] private GameObject mainPanelRoot;
+    [SerializeField] private UIPanelTransition mainTransition;
     [SerializeField] private GameObject instructionsView;
     [SerializeField] private GameObject instructionsContent;
     [SerializeField] private GameObject instructionsHiddenNote;
     [SerializeField] private Button toggleInstructionsButton;
     [SerializeField] private TextMeshProUGUI toggleInstructionsLabel;
     [SerializeField] private TextMeshProUGUI taskInstructionLabel;
-    [SerializeField] private TextMeshProUGUI taskDetailLabel;
+    [SerializeField] private TypewriterEffect taskTypewriter;
     [SerializeField] private TextMeshProUGUI stepProgressLabel;
 
     [Header("Navigation")]
@@ -48,15 +67,25 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI outcomeTitleLabel;
     [SerializeField] private TextMeshProUGUI outcomeBodyLabel;
 
-    [Header("Panel")]
-    [SerializeField] private GameObject mainPanelRoot;
+    [Header("Assistant Panel")]
+    [Tooltip("Canvas of the assistant panel; kept active with alpha 0 when hidden.")]
+    [SerializeField] private GameObject assistantPanelRoot;
+    [SerializeField] private UIPanelTransition assistantTransition;
+    [SerializeField] private TextMeshProUGUI assistantTextLabel;
+    [SerializeField] private TypewriterEffect assistantTypewriter;
+    [SerializeField] private float assistantPositiveSeconds = 4f;
 
     [Header("Completion")]
     [SerializeField] private GameObject completionPanelRoot;
     [SerializeField] private UIFollowPlayer completionFollow;
+    [SerializeField] private Button doItAgainButton;
     [SerializeField] private Button nextExperimentButton;
     [SerializeField] private Button menuButton;
     [SerializeField] private TextMeshProUGUI comingSoonLabel;
+
+    [Header("Gating")]
+    [SerializeField] private HubShortcutController hubShortcut;
+    [SerializeField] private ShopInputHandler shopInputHandler;
 
     [Header("Status")]
     [SerializeField] private float statusCheckInterval = 0.2f;
@@ -78,6 +107,11 @@ public class GuidedLevelController : MonoBehaviour
     private bool _started;
     private bool _instructionsVisible = true;
     private PanelView _currentView = (PanelView)(-1);
+    private CanvasGroup _instructionsGroup;
+    private CanvasGroup _warningGroup;
+    private CanvasGroup _outcomeGroup;
+    private Coroutine _viewFade;
+    private string _lastTaskText;
 
     private WarningKind _activeWarning = WarningKind.None;
     private LEDComponent _warningLed;
@@ -94,62 +128,151 @@ public class GuidedLevelController : MonoBehaviour
     private bool _leaving;
     private float _timer;
 
+    // Assistant state.
+    private string _assistantActiveText;
+    private bool _assistantIsPositive;
+    private float _assistantHideAt;
+    private string _lastPositiveText;
+
+    // Gating state.
+    private readonly System.Collections.Generic.List<Behaviour> _gatedLocomotion =
+        new System.Collections.Generic.List<Behaviour>();
+
+    // ------------------------------------------------------------------ setup
+
     private void Awake()
     {
         ResolveSolver();
         if (_solver != null) _solver.suppressLedBurnout = true;
 
-        if (startButton != null)
-            startButton.onClick.AddListener(OnStartClicked);
-        if (toggleInstructionsButton != null)
-            toggleInstructionsButton.onClick.AddListener(ToggleInstructions);
-        if (backToGalleryButton != null)
-            backToGalleryButton.onClick.AddListener(OnBackClicked);
-        if (troubleshootButton != null)
-            troubleshootButton.onClick.AddListener(OnTroubleshootClicked);
-        if (runAnywayButton != null)
-            runAnywayButton.onClick.AddListener(OnRunAnywayClicked);
-        if (nextExperimentButton != null)
-            nextExperimentButton.onClick.AddListener(OnNextExperimentClicked);
-        if (menuButton != null)
-            menuButton.onClick.AddListener(OnMenuClicked);
+        if (instructionsView != null) _instructionsGroup = EnsureGroup(instructionsView);
+        if (warningView != null) _warningGroup = EnsureGroup(warningView);
+        if (outcomeView != null) _outcomeGroup = EnsureGroup(outcomeView);
 
-        if (completionPanelRoot != null) completionPanelRoot.SetActive(false);
+        if (startButton != null) startButton.onClick.AddListener(OnStartClicked);
+        if (skipButton != null) skipButton.onClick.AddListener(OnSkipIntroClicked);
+        if (toggleInstructionsButton != null) toggleInstructionsButton.onClick.AddListener(ToggleInstructions);
+        if (backToGalleryButton != null) backToGalleryButton.onClick.AddListener(OnBackClicked);
+        if (troubleshootButton != null) troubleshootButton.onClick.AddListener(OnTroubleshootClicked);
+        if (runAnywayButton != null) runAnywayButton.onClick.AddListener(OnRunAnywayClicked);
+        if (doItAgainButton != null) doItAgainButton.onClick.AddListener(OnDoItAgainClicked);
+        if (nextExperimentButton != null) nextExperimentButton.onClick.AddListener(OnNextExperimentClicked);
+        if (menuButton != null) menuButton.onClick.AddListener(OnMenuClicked);
+
         if (comingSoonLabel != null) comingSoonLabel.gameObject.SetActive(false);
         if (warningHintsPanel != null) warningHintsPanel.SetActive(false);
 
-        // Until Start is pressed, the experiment is gated: no shop, no menu shortcut,
-        // no instruction panel and no circuit evaluation.
+        // Gated until Start: everything except the Start panel itself.
+        CollectGatedLocomotion();
+        ApplyPreStartGating();
+
         if (mainPanelRoot != null) mainPanelRoot.SetActive(false);
+        if (completionPanelRoot != null) completionPanelRoot.SetActive(false);
         if (startPanelRoot != null) startPanelRoot.SetActive(true);
         if (startFollow != null) startFollow.SnapToPlayer();
-        if (hubShortcut != null) hubShortcut.enabled = false;
-        if (shopInputHandler != null) shopInputHandler.enabled = false;
+        if (startTransition != null) startTransition.ShowInstant();
 
         ApplyHintsVisibility();
         ApplyInstructionsState();
-        SetView(PanelView.Instructions);
+        SetView(PanelView.Instructions, instant: true);
+        HideAssistant(instant: true);
+    }
+
+    private void Start()
+    {
+        // All Awake calls (including every TypewriterEffect / UIPanelTransition on
+        // the panels) have run by now, so the intro cannot hit an uninitialised
+        // component regardless of script execution order.
+        PlayIntro();
     }
 
     private void OnDestroy()
     {
-        if (startButton != null)
-            startButton.onClick.RemoveListener(OnStartClicked);
-        if (toggleInstructionsButton != null)
-            toggleInstructionsButton.onClick.RemoveListener(ToggleInstructions);
-        if (backToGalleryButton != null)
-            backToGalleryButton.onClick.RemoveListener(OnBackClicked);
-        if (troubleshootButton != null)
-            troubleshootButton.onClick.RemoveListener(OnTroubleshootClicked);
-        if (runAnywayButton != null)
-            runAnywayButton.onClick.RemoveListener(OnRunAnywayClicked);
-        if (nextExperimentButton != null)
-            nextExperimentButton.onClick.RemoveListener(OnNextExperimentClicked);
-        if (menuButton != null)
-            menuButton.onClick.RemoveListener(OnMenuClicked);
+        if (startButton != null) startButton.onClick.RemoveListener(OnStartClicked);
+        if (skipButton != null) skipButton.onClick.RemoveListener(OnSkipIntroClicked);
+        if (toggleInstructionsButton != null) toggleInstructionsButton.onClick.RemoveListener(ToggleInstructions);
+        if (backToGalleryButton != null) backToGalleryButton.onClick.RemoveListener(OnBackClicked);
+        if (troubleshootButton != null) troubleshootButton.onClick.RemoveListener(OnTroubleshootClicked);
+        if (runAnywayButton != null) runAnywayButton.onClick.RemoveListener(OnRunAnywayClicked);
+        if (doItAgainButton != null) doItAgainButton.onClick.RemoveListener(OnDoItAgainClicked);
+        if (nextExperimentButton != null) nextExperimentButton.onClick.RemoveListener(OnNextExperimentClicked);
+        if (menuButton != null) menuButton.onClick.RemoveListener(OnMenuClicked);
 
         if (_solver != null) _solver.suppressLedBurnout = false;
     }
+
+    private static CanvasGroup EnsureGroup(GameObject go)
+    {
+        CanvasGroup group = go.GetComponent<CanvasGroup>();
+        if (group == null) group = go.AddComponent<CanvasGroup>();
+        return group;
+    }
+
+    // ------------------------------------------------------------------ gating
+
+    private void CollectGatedLocomotion()
+    {
+        _gatedLocomotion.Clear();
+        foreach (Object obj in FindObjectsByType<ActionBasedContinuousMoveProvider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            _gatedLocomotion.Add((Behaviour)obj);
+        foreach (Object obj in FindObjectsByType<ActionBasedSnapTurnProvider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            _gatedLocomotion.Add((Behaviour)obj);
+        foreach (Object obj in FindObjectsByType<TeleportationProvider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            _gatedLocomotion.Add((Behaviour)obj);
+    }
+
+    private void ApplyPreStartGating()
+    {
+        if (hubShortcut != null) hubShortcut.enabled = false;
+        if (shopInputHandler != null) shopInputHandler.enabled = false;
+        foreach (Behaviour provider in _gatedLocomotion)
+            if (provider != null) provider.enabled = false;
+    }
+
+    private void ApplyPostStartGating()
+    {
+        if (hubShortcut != null) hubShortcut.enabled = true;
+        if (shopInputHandler != null) shopInputHandler.enabled = true;
+        foreach (Behaviour provider in _gatedLocomotion)
+            if (provider != null) provider.enabled = true;
+    }
+
+    // ------------------------------------------------------------------ start panel
+
+    private void PlayIntro()
+    {
+        if (introTypewriter != null) introTypewriter.Play(introText);
+        else if (introLabel != null) introLabel.text = introText;
+    }
+
+    private void OnSkipIntroClicked()
+    {
+        PlayClick();
+        if (introTypewriter != null) introTypewriter.Skip();
+    }
+
+    private void OnStartClicked()
+    {
+        if (_started) return;
+        _started = true;
+        PlayClick();
+
+        if (introTypewriter != null) introTypewriter.Skip();
+
+        if (startTransition != null) startTransition.Hide();
+        else if (startPanelRoot != null) startPanelRoot.SetActive(false);
+        if (startFollow != null) startFollow.enabled = false; // stop following once hidden
+
+        if (mainPanelRoot != null) mainPanelRoot.SetActive(true);
+        if (mainTransition != null) mainTransition.Show();
+
+        ApplyPostStartGating();
+
+        _timer = 0f;
+        RefreshInstructions();
+    }
+
+    // ------------------------------------------------------------------ update loop
 
     private void Update()
     {
@@ -169,21 +292,8 @@ public class GuidedLevelController : MonoBehaviour
             _timer = 0f;
             Evaluate();
         }
-    }
 
-    private void OnStartClicked()
-    {
-        if (_started) return;
-        _started = true;
-        PlayClick();
-
-        if (startPanelRoot != null) startPanelRoot.SetActive(false);
-        if (mainPanelRoot != null) mainPanelRoot.SetActive(true);
-        if (hubShortcut != null) hubShortcut.enabled = true;
-        if (shopInputHandler != null) shopInputHandler.enabled = true;
-
-        _timer = 0f;
-        RefreshInstructions();
+        UpdateAssistantAutoHide();
     }
 
     private CircuitSolver ResolveSolver()
@@ -197,7 +307,7 @@ public class GuidedLevelController : MonoBehaviour
         if (uiAudio != null && clickClip != null) uiAudio.PlayOneShot(clickClip);
     }
 
-    // ------------------------------------------------------------------ instructions
+    // ------------------------------------------------------------------ instructions / task panel
 
     private void ToggleInstructions()
     {
@@ -224,6 +334,7 @@ public class GuidedLevelController : MonoBehaviour
 
         GuidedInstruction snapshot = _engine.Evaluate();
         ApplyInstruction(snapshot);
+        UpdateAssistant(snapshot);
 
         SetView(PanelView.Instructions);
         ApplyInstructionsState();
@@ -234,9 +345,12 @@ public class GuidedLevelController : MonoBehaviour
         if (snapshot == null) return;
 
         if (taskInstructionLabel != null && taskInstructionLabel.text != snapshot.Instruction)
-            taskInstructionLabel.text = snapshot.Instruction;
-        if (taskDetailLabel != null && taskDetailLabel.text != snapshot.Detail)
-            taskDetailLabel.text = snapshot.Detail;
+        {
+            // Only the task, revealed with the typewriter.
+            _lastTaskText = snapshot.Instruction;
+            if (taskTypewriter != null) taskTypewriter.Play(snapshot.Instruction);
+            else taskInstructionLabel.text = snapshot.Instruction;
+        }
 
         int stepCount = GuidedInstructionEngine.StepCount;
         int activeIndex = Mathf.Clamp(snapshot.StepIndex, 0, stepCount - 1);
@@ -247,16 +361,157 @@ public class GuidedLevelController : MonoBehaviour
         }
     }
 
-    private void SetView(PanelView view)
+    // ------------------------------------------------------------------ view switching (smooth)
+
+    private void SetView(PanelView view, bool instant = false)
     {
-        if (_currentView == view) return;
+        if (_currentView == view && !instant) return;
         _currentView = view;
 
-        if (instructionsView != null) instructionsView.SetActive(view == PanelView.Instructions);
-        if (warningView != null) warningView.SetActive(view == PanelView.Warning);
-        if (outcomeView != null) outcomeView.SetActive(view == PanelView.Outcome);
+        bool showInstructions = view == PanelView.Instructions;
+        bool showWarning = view == PanelView.Warning;
+        bool showOutcome = view == PanelView.Outcome;
+
+        if (instant)
+        {
+            if (instructionsView != null) instructionsView.SetActive(showInstructions);
+            if (warningView != null) warningView.SetActive(showWarning);
+            if (outcomeView != null) outcomeView.SetActive(showOutcome);
+            if (toggleInstructionsButton != null)
+                toggleInstructionsButton.gameObject.SetActive(showInstructions);
+            SetGroupAlpha(_instructionsGroup, showInstructions ? 1f : 0f);
+            SetGroupAlpha(_warningGroup, showWarning ? 1f : 0f);
+            SetGroupAlpha(_outcomeGroup, showOutcome ? 1f : 0f);
+            return;
+        }
+
+        // Soft crossfade between views: no hard cuts.
+        if (_viewFade != null) StopCoroutine(_viewFade);
+        _viewFade = StartCoroutine(FadeViews(showInstructions, showWarning, showOutcome));
+    }
+
+    private System.Collections.IEnumerator FadeViews(bool showInstructions, bool showWarning, bool showOutcome)
+    {
+        const float duration = 0.16f;
+
+        if (instructionsView != null && instructionsView.activeSelf != showInstructions)
+            instructionsView.SetActive(true);
+        if (warningView != null && warningView.activeSelf != showWarning)
+            warningView.SetActive(true);
+        if (outcomeView != null && outcomeView.activeSelf != showOutcome)
+            outcomeView.SetActive(true);
+
+        float a = 0f;
+        while (a < duration)
+        {
+            a += Time.unscaledDeltaTime;
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(a / duration));
+            SetGroupAlpha(_instructionsGroup, showInstructions ? k : 1f - k);
+            SetGroupAlpha(_warningGroup, showWarning ? k : 1f - k);
+            SetGroupAlpha(_outcomeGroup, showOutcome ? k : 1f - k);
+            yield return null;
+        }
+
+        if (instructionsView != null) instructionsView.SetActive(showInstructions);
+        if (warningView != null) warningView.SetActive(showWarning);
+        if (outcomeView != null) outcomeView.SetActive(showOutcome);
         if (toggleInstructionsButton != null)
-            toggleInstructionsButton.gameObject.SetActive(view == PanelView.Instructions);
+            toggleInstructionsButton.gameObject.SetActive(showInstructions);
+        SetGroupAlpha(_instructionsGroup, showInstructions ? 1f : 0f);
+        SetGroupAlpha(_warningGroup, showWarning ? 1f : 0f);
+        SetGroupAlpha(_outcomeGroup, showOutcome ? 1f : 0f);
+        _viewFade = null;
+    }
+
+    private static void SetGroupAlpha(CanvasGroup group, float alpha)
+    {
+        if (group == null) return;
+        group.alpha = alpha;
+        group.interactable = alpha > 0.5f;
+        group.blocksRaycasts = alpha > 0.5f;
+    }
+
+    // ------------------------------------------------------------------ assistant panel
+
+    private void UpdateAssistant(GuidedInstruction snapshot)
+    {
+        if (snapshot == null || assistantTransition == null) return;
+
+        string corrective = snapshot.AssistantCorrective ?? "";
+        string hint = snapshot.AssistantHint ?? "";
+        string positive = snapshot.AssistantPositive ?? "";
+
+        string message = "";
+
+        if (corrective.Length > 0)
+        {
+            message = corrective;
+            if (hint.Length > 0) message += "\n" + hint;
+            ShowAssistant(message, positive: false);
+            return;
+        }
+
+        if (positive.Length > 0)
+        {
+            message = positive;
+            if (hint.Length > 0) message += "\n" + hint;
+            // Positive notes show once per distinct message, then auto-hide.
+            if (message != _lastPositiveText)
+            {
+                _lastPositiveText = message;
+                ShowAssistant(message, positive: true);
+            }
+            return;
+        }
+
+        HideAssistant();
+    }
+
+    private void ShowAssistant(string message, bool positive)
+    {
+        if (assistantPanelRoot != null && !assistantPanelRoot.activeSelf)
+        {
+            assistantPanelRoot.SetActive(true);
+            if (assistantTransition != null) assistantTransition.ShowInstant();
+        }
+
+        if (_assistantActiveText != message)
+        {
+            _assistantActiveText = message;
+            if (assistantTypewriter != null) assistantTypewriter.Play(message);
+            else if (assistantTextLabel != null) assistantTextLabel.text = message;
+
+            if (positive) _assistantHideAt = Time.unscaledTime + assistantPositiveSeconds;
+            else _assistantHideAt = -1f;
+            _assistantIsPositive = positive;
+        }
+        else if (positive)
+        {
+            // Same message still valid: keep its countdown alive.
+            _assistantHideAt = Mathf.Max(_assistantHideAt, Time.unscaledTime + 1f);
+        }
+
+        if (assistantTransition != null && !assistantTransition.IsShown) assistantTransition.Show();
+    }
+
+    private void HideAssistant(bool instant = false)
+    {
+        _assistantActiveText = null;
+        _lastPositiveText = null;
+        _assistantHideAt = -1f;
+
+        if (assistantTransition == null) return;
+        if (instant) assistantTransition.HideInstant();
+        else assistantTransition.Hide();
+    }
+
+    private void UpdateAssistantAutoHide()
+    {
+        if (_assistantHideAt > 0f && Time.unscaledTime >= _assistantHideAt)
+        {
+            _assistantHideAt = -1f;
+            HideAssistant();
+        }
     }
 
     // ------------------------------------------------------------------ warnings
@@ -299,7 +554,7 @@ public class GuidedLevelController : MonoBehaviour
             if (warningHintsLabel != null)
             {
                 warningHintsLabel.text = high
-                    ? "- Add a resistor in series with the LED.\n- Use 330 Ω with the 5 V battery (about 9 mA).\n- Never connect the LED straight across the battery."
+                    ? "- Add a resistor in series with the LED.\n- Use 330 \u2126 with the 5 V battery (about 9 mA).\n- Never connect the LED straight across the battery."
                     : "- Swap the LED's two legs.\n- Anode (longer leg): toward the resistor and battery +.\n- Cathode (shorter leg, flat side): toward battery -.";
             }
             SetView(PanelView.Warning);
@@ -378,7 +633,7 @@ public class GuidedLevelController : MonoBehaviour
                 outcomeBodyLabel.text = blown
                     ? "The LED drew about " + FormatCurrent(_outcomeCurrent) +
                       ", above its " + FormatCurrent(_outcomeLimit) +
-                      " safe limit, so it burned out. Add a 330 Ω resistor in series and replace the LED."
+                      " safe limit, so it burned out. Add a 330 \u2126 resistor in series and replace the LED."
                     : "The LED was connected backwards, so current could not flow. Swap its two legs to let it light.";
             }
             if (outcomeOverlineLabel != null) outcomeOverlineLabel.color = risk;
@@ -501,9 +756,25 @@ public class GuidedLevelController : MonoBehaviour
         _showingOutcome = false;
         _activeWarning = WarningKind.None;
 
-        if (mainPanelRoot != null) mainPanelRoot.SetActive(false);
-        if (completionPanelRoot != null) completionPanelRoot.SetActive(true);
-        if (completionFollow != null) completionFollow.SnapToPlayer();
+        HideAssistant(instant: true);
+
+        if (mainPanelRoot != null)
+        {
+            if (mainTransition != null) mainTransition.Hide();
+            else mainPanelRoot.SetActive(false);
+        }
+
+        // Fixed in the middle of the view once: snap in front of the player,
+        // then stop following so it stays put while they celebrate / look around.
+        if (completionPanelRoot != null)
+        {
+            completionPanelRoot.SetActive(true);
+            if (completionFollow != null)
+            {
+                completionFollow.SnapToPlayer();
+                completionFollow.enabled = false;
+            }
+        }
         if (comingSoonLabel != null) comingSoonLabel.gameObject.SetActive(false);
         if (uiAudio != null && completeClip != null) uiAudio.PlayOneShot(completeClip);
     }
@@ -516,6 +787,16 @@ public class GuidedLevelController : MonoBehaviour
         _leaving = true;
         PlayClick();
         SceneNavigator.LoadLevelSelect();
+    }
+
+    private void OnDoItAgainClicked()
+    {
+        if (_leaving) return;
+        _leaving = true;
+        PlayClick();
+        // Reload this experiment from scratch. SceneNavigator refuses to load the
+        // active scene, so go through the shared loading overlay directly.
+        LoadingOverlay.LoadScene(SceneNavigator.Level01Scene);
     }
 
     private void OnNextExperimentClicked()

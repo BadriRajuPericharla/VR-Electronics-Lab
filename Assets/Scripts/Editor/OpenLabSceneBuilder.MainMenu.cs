@@ -25,7 +25,8 @@ public static partial class OpenLabSceneBuilder
 
         Canvas canvas = AddWorldCanvas(scene, "MainMenuCanvas", cam, MenuCanvasW, MenuCanvasH, 0.0021f,
             new Vector3(0f, cam.transform.position.y, 2.05f), Quaternion.identity, 10);
-        AddUiFollow(canvas, cam, 2.05f, 0f, 0f);
+        // Fixed in the world: the menu is a wall the player walks up to, not a
+        // panel glued to their face. No UIFollowPlayer here.
         Transform cr = canvas.transform;
 
         // ---- Single plain panel ----
