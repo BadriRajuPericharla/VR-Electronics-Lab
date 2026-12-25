@@ -36,6 +36,10 @@ public class ShopUI : MonoBehaviour
     private ComponentEntrySO _selectedComponent = null;
     private int _selectedIndex = -1;
 
+    public bool IsOpen => _isOpen;
+    public ComponentEntrySO SelectedComponent => _selectedComponent;
+    public int SelectedValueIndex => _selectedIndex;
+
 
     private void Start()
     {
