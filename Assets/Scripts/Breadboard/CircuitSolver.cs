@@ -10,6 +10,13 @@ public class CircuitSolver : MonoBehaviour
     [Tooltip("How many times per second circuits containing capacitors are solved.")]
     public float simulationStepRate = 50f;
 
+    [Header("Guided Mode")]
+    [Tooltip("When enabled, an over-current LED is flagged instead of burning out. Run Anyway temporarily clears this.")]
+    public bool suppressLedBurnout = false;
+
+    /// <summary>True when a powered battery has a complete path from + to -.</summary>
+    public bool HasCompleteLoop { get; private set; }
+
     private const int MaxDynamicStepsPerFrame = 10;
     private float simulationTimer = 0f;
     private bool hasDynamicComponents = false;
@@ -77,6 +84,16 @@ public class CircuitSolver : MonoBehaviour
         dynamicActive = true;
 
         if (hasDynamicComponents) return;
+        SolveStep(0f);
+    }
+
+    /// <summary>
+    /// Runs one solve immediately, even when the circuit contains capacitors.
+    /// Used by guided Run Anyway so the simulated outcome happens at once.
+    /// </summary>
+    public void SolveImmediate()
+    {
+        dynamicActive = true;
         SolveStep(0f);
     }
 
@@ -476,6 +493,8 @@ public class CircuitSolver : MonoBehaviour
         {
             shortCircuitReported = false;
         }
+
+        HasCompleteLoop = hasCompleteLoop;
 
         // Without a complete loop every node floats and reads 0 V. Say so
         // explicitly instead of letting components report a misleading 0 V.

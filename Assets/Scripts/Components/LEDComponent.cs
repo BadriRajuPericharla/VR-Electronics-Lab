@@ -44,6 +44,11 @@ public class LEDComponent : CircuitComponent
     [HideInInspector] public bool isOn = false;
     [HideInInspector] public float current = 0f;
 
+    [Header("Guided Diagnostics (read only)")]
+    [HideInInspector] public bool polarityReversed = false;
+    [HideInInspector] public bool overcurrentWarning = false;
+    [HideInInspector] public float overcurrentCurrent = 0f;
+
 
     [Header("Visuals")]
     public MeshRenderer bulbRender;
@@ -117,6 +122,10 @@ public class LEDComponent : CircuitComponent
 
     public override void Simulate(CircuitSolver solver)
     {
+        overcurrentWarning = false;
+        overcurrentCurrent = 0f;
+        polarityReversed = false;
+
         if (currentState == LEDState.Blown) return;
 
         //if two legs are not connected then LED will not glow
@@ -135,6 +144,9 @@ public class LEDComponent : CircuitComponent
         if (!isOn || voltageDrop < forwardVoltage - 1e-4f)
         {
             current = 0f;
+
+            // A full powered loop driving the LED backwards is a reversal.
+            polarityReversed = voltageDrop < -0.1f && solver != null && solver.HasCompleteLoop;
 
             // Report once when the LED goes dark, or when the solved drop
             // changes noticeably. This avoids logging the same message every
@@ -173,6 +185,16 @@ public class LEDComponent : CircuitComponent
 
         if (current > maxSafeCurrent)
         {
+            // Guided mode warns before damage. Run Anyway clears the flag so
+            // the simulated outcome can happen.
+            if (solver != null && solver.suppressLedBurnout)
+            {
+                overcurrentWarning = true;
+                overcurrentCurrent = current;
+                SetState(LEDState.Off);
+                return;
+            }
+
             if (currentState != LEDState.Blown)
                 Debug.Log($"[LED {GetInstanceID()}] Blown at {current * 1000f:F1} mA " +
                           $"(limit {maxSafeCurrent * 1000f:F1} mA)");
@@ -245,6 +267,9 @@ public class LEDComponent : CircuitComponent
         isOn = false;
         current = 0f;
         lastReportedOffDrop = float.NaN;
+        polarityReversed = false;
+        overcurrentWarning = false;
+        overcurrentCurrent = 0f;
 
         if (currentState == LEDState.Blown) return;
         currentState = LEDState.Off;
@@ -265,6 +290,9 @@ public class LEDComponent : CircuitComponent
         isOn = false;
         current = 0f;
         lastReportedOffDrop = float.NaN;
+        polarityReversed = false;
+        overcurrentWarning = false;
+        overcurrentCurrent = 0f;
 
         if (forwardVoltage <= 2.2f && forwardVoltage >= 1.8f)
             maxSafeCurrent = 0.030f;
