@@ -277,19 +277,30 @@ public static partial class OpenLabSceneBuilder
         return canvas;
     }
 
-    // Keeps a world-space canvas anchor in front of the player at runtime.
-    // Uses yaw-only follow so the panel stays upright and readable regardless of head pitch/roll.
-    private static void AddUiFollow(Canvas canvas, Camera cam, float distance, float lateralOffset, float verticalOffset)
+    // Makes a fixed world-space canvas anchor face the player at runtime.
+    // Position never changes: only yaw turns toward the player (plus an optional fixed pitch tilt)
+    // so the panel stays put, upright and readable regardless of where the player walks.
+    private static WorldBillboard AddWorldBillboard(Canvas canvas, Camera cam, float tiltDegrees = 0f)
     {
-        if (canvas == null) return;
+        if (canvas == null) return null;
         Transform anchor = canvas.transform.parent != null ? canvas.transform.parent : canvas.transform;
-        UIFollowPlayer follow = anchor.GetComponent<UIFollowPlayer>();
-        if (follow == null) follow = anchor.gameObject.AddComponent<UIFollowPlayer>();
+        WorldBillboard billboard = anchor.GetComponent<WorldBillboard>();
+        if (billboard == null) billboard = anchor.gameObject.AddComponent<WorldBillboard>();
 
-        SetRef(follow, "playerHead", cam != null ? cam.transform : null);
-        SetProp(follow, "distance", distance);
-        SetProp(follow, "lateralOffset", lateralOffset);
-        SetProp(follow, "verticalOffset", verticalOffset);
+        SetRef(billboard, "playerHead", cam != null ? cam.transform : null);
+        SetProp(billboard, "tiltDegrees", tiltDegrees);
+        return billboard;
+    }
+
+    // Lets a text box shrink its font a little when a long instruction needs more room,
+    // so precise step-by-step wording never spills outside its panel.
+    private static void EnableAutoSize(TextMeshProUGUI tmp, float minSize, float maxSize)
+    {
+        if (tmp == null) return;
+        tmp.enableAutoSizing = true;
+        tmp.fontSizeMin = minSize;
+        tmp.fontSizeMax = maxSize;
+        tmp.fontSize = maxSize;
     }
 
     // Stretches a label across the full width of its parent and vertically centres it.

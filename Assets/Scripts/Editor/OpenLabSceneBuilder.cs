@@ -294,6 +294,15 @@ public static partial class OpenLabSceneBuilder
         so.ApplyModifiedPropertiesWithoutUndo();
     }
 
+    private static void SetProp(UnityEngine.Object target, string field, Color value)
+    {
+        SerializedObject so = new SerializedObject(target);
+        SerializedProperty prop = so.FindProperty(field);
+        if (prop == null) throw new InvalidOperationException($"Field '{field}' was not found on {target.GetType().Name}.");
+        prop.colorValue = value;
+        so.ApplyModifiedPropertiesWithoutUndo();
+    }
+
     private static void SetString(UnityEngine.Object target, string field, string value)
     {
         SerializedObject so = new SerializedObject(target);

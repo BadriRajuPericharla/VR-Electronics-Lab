@@ -16,25 +16,34 @@ public static partial class OpenLabSceneBuilder
     private const float GuideCanvasH = 300f;
     private const float GuideScale = 0.00112f;
 
-    // TASK / ASSISTANT PANEL PLACEMENT (customisation):
-    // The single task/assistant panel follows the player with UIFollowPlayer.
-    //   distance       - how far in front of the player's eyes (metres)
-    //   lateralOffset  - to the player's right (0 = centred, negative = left)
-    //   verticalOffset - below the eye line (negative = lower)
-    // The defaults sit just below the shop panel so it never covers shop buttons.
-    private const float TaskDistance = 1.50f;
-    private const float TaskLateral = 0f;
-    private const float TaskVertical = -0.80f;
+    // FIXED WORLD PLACEMENT (customisation):
+    // Every guided panel AND the shop panel are bolted to fixed world positions measured
+    // from the player's starting eye point. Nothing follows the player: each panel only
+    // turns in yaw to face the player (WorldBillboard), with a small fixed pitch tilt.
+    //   forward - metres along the player's starting view direction (flat, horizontal)
+    //   right   - metres to the player's RIGHT (negative = left)
+    //   up      - metres above the player's eye line (negative = below)
+    //   tilt    - fixed pitch tilt in degrees (negative leans the top toward the player)
+    //
+    // Left panel = Start, Task/Assistant and Completion (they share the same fixed spot,
+    // never shown together). It sits to the player's left, clear of the breadboard sightline.
+    private const float LeftPanelForward = 1.55f;
+    private const float LeftPanelRight = -1.05f;
+    private const float LeftPanelUp = -0.05f;
+    private const float LeftPanelTilt = -4f;
 
-    // WARNING POPUP PLACEMENT (customisation): pops up in front of the player.
-    //   distance       - how far in front of the player's eyes (metres).
-    //                    Kept closer than the shop (1.0 m) so the warning sits in
-    //                    front of it when the shop is open.
-    //   lateralOffset  - to the player's right (negative = left)
-    //   verticalOffset - down from eye line (negative = lower)
-    private const float WarningDistance = 0.90f;
-    private const float WarningLateral = 0f;
-    private const float WarningVertical = 0f;
+    // Shop panel = fixed to the player's right, clear of the breadboard and delete bin.
+    private const float ShopForward = 1.50f;
+    private const float ShopRight = 1.45f;
+    private const float ShopUp = -0.05f;
+    private const float ShopTilt = -3f;
+
+    // Warning popup = fixed alarm spot high in front, above the breadboard and above the
+    // shop's top edge so it is unmistakable and never covers the parts or shop buttons.
+    private const float WarningForward = 1.60f;
+    private const float WarningRight = 0.15f;
+    private const float WarningUp = 0.52f;
+    private const float WarningTilt = -8f;
 
     // ------------------------------------------------------------------ Level01
 
@@ -106,17 +115,13 @@ public static partial class OpenLabSceneBuilder
                 if (solver != null) SetProp(solver, "suppressLedBurnout", true);
             }
 
-            // ---- Task / Assistant panel: single follow HUD for the whole experiment ----
-            Vector3 eye = cam.transform.position;
-            Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-            if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
-
-            Vector3 panelPos = eye + fwd * TaskDistance + Vector3.up * TaskVertical;
-            Quaternion panelRot = Quaternion.LookRotation(fwd, Vector3.up);
+            // ---- Task / Assistant panel: single fixed-position HUD for the whole experiment ----
+            Vector3 panelPos = FixedPanelPosition(cam, LeftPanelForward, LeftPanelRight, LeftPanelUp);
+            Quaternion panelRot = InitialFacingRotation(panelPos, cam, LeftPanelTilt);
 
             Canvas canvas = AddWorldCanvas(scene, "Guided Learning Canvas", cam, GuideCanvasW, GuideCanvasH, GuideScale, panelPos, panelRot, 12);
             GameObject panelAnchor = canvas.transform.parent.gameObject;
-            AddUiFollow(canvas, cam, TaskDistance, TaskLateral, TaskVertical);
+            AddWorldBillboard(canvas, cam, LeftPanelTilt);
 
             // Smooth show/hide for the whole task / assistant panel.
             UIPanelTransition mainTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
@@ -141,11 +146,13 @@ public static partial class OpenLabSceneBuilder
 
             TextMeshProUGUI taskInstructionLabel = NewText("Task Instruction", instructionsContentRt, 38f, -77f, 586f, 66f,
                 "", 20f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, true, 1f);
+            EnableAutoSize(taskInstructionLabel, 13f, 20f);
             TypewriterEffect taskTypewriter = taskInstructionLabel.gameObject.AddComponent<TypewriterEffect>();
             SetProp(taskTypewriter, "charactersPerSecond", 55f);
 
             TextMeshProUGUI taskDetailLabel = NewText("Task Detail", instructionsContentRt, 38f, -145f, 586f, 76f,
                 "", 15.5f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+            EnableAutoSize(taskDetailLabel, 10.5f, 15.5f);
             TypewriterEffect taskDetailTypewriter = taskDetailLabel.gameObject.AddComponent<TypewriterEffect>();
             SetProp(taskDetailTypewriter, "charactersPerSecond", 85f);
 
@@ -160,6 +167,7 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI outcomeOverlineLabel = NewText("Outcome Overline", outcomeViewRt, 38f, -78f, 300f, 18f, "OUTCOME", 12f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
             TextMeshProUGUI outcomeTitleLabel = NewText("Outcome Title", outcomeViewRt, 38f, -96f, 586f, 34f, "LED stayed off", 22f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
             TextMeshProUGUI outcomeBodyLabel = NewText("Outcome Body", outcomeViewRt, 38f, -134f, 586f, 76f, "", 16f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+            EnableAutoSize(outcomeBodyLabel, 10.5f, 16f);
             outcomeViewRt.gameObject.SetActive(false);
 
             // ---- Footer ----
@@ -173,8 +181,7 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI backLabel = NewText("Back Label", backButton.transform, 0f, 0f, 238f, 36f, "Back to Experiments", 15f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
             StretchCenter(backLabel, 36f);
 
-            // ---- Separate warning popup: follows the player, shown on electrical risk ----
-            UIFollowPlayer warningFollow;
+            // ---- Separate warning popup: fixed alarm panel, shown on electrical risk ----
             UIPanelTransition warningTransition;
             TextMeshProUGUI warningSeverityLabel;
             TextMeshProUGUI warningTitleLabel;
@@ -185,29 +192,27 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI troubleshootLabel;
             Button runAnywayButton;
             GameObject warningAnchor = BuildGuidedWarningPanel(scene, cam,
-                out warningFollow, out warningTransition,
+                out warningTransition,
                 out warningSeverityLabel, out warningTitleLabel, out warningBodyLabel,
                 out warningTriangle, out warningAccent,
                 out troubleshootButton, out troubleshootLabel, out runAnywayButton);
 
-            // ---- Panels that follow the player: Start first, Completion on success ----
-            UIFollowPlayer startFollow;
+            // ---- Fixed-position panels: Start first, Completion on success ----
             Button startButton;
             Button skipButton;
             TextMeshProUGUI introLabel;
             TypewriterEffect introTypewriter;
             UIPanelTransition startTransition;
             GameObject startAnchor = BuildGuidedStartPanel(scene, cam,
-                out startFollow, out startButton, out skipButton,
+                out startButton, out skipButton,
                 out introLabel, out introTypewriter, out startTransition);
 
-            UIFollowPlayer completionFollow;
             Button doItAgainButton;
             Button nextButton;
             Button menuButton;
             TextMeshProUGUI comingSoonLabel;
             GameObject completionAnchor = BuildGuidedCompletionPanel(scene, cam,
-                out completionFollow, out doItAgainButton, out nextButton, out menuButton, out comingSoonLabel);
+                out doItAgainButton, out nextButton, out menuButton, out comingSoonLabel);
 
             // The experiment begins on the Start panel. The task/assistant panel and
             // the warning popup stay hidden until Start is pressed.
@@ -220,7 +225,6 @@ public static partial class OpenLabSceneBuilder
             AudioSource audio = AddUiAudio(controllerGo);
 
             SetRef(logic, "startPanelRoot", startAnchor);
-            SetRef(logic, "startFollow", startFollow);
             SetRef(logic, "startButton", startButton);
             SetRef(logic, "skipButton", skipButton);
             SetRef(logic, "introLabel", introLabel);
@@ -245,7 +249,6 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "backToGalleryButton", backButton);
 
             SetRef(logic, "warningPanelRoot", warningAnchor);
-            SetRef(logic, "warningFollow", warningFollow);
             SetRef(logic, "warningTransition", warningTransition);
             SetRef(logic, "warningSeverityLabel", warningSeverityLabel);
             SetRef(logic, "warningTitleLabel", warningTitleLabel);
@@ -262,12 +265,12 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "outcomeBodyLabel", outcomeBodyLabel);
 
             SetRef(logic, "completionPanelRoot", completionAnchor);
-            SetRef(logic, "completionFollow", completionFollow);
             SetRef(logic, "doItAgainButton", doItAgainButton);
             SetRef(logic, "nextExperimentButton", nextButton);
             SetRef(logic, "menuButton", menuButton);
             SetRef(logic, "comingSoonLabel", comingSoonLabel);
             SetProp(logic, "statusCheckInterval", 0.2f);
+            SetProp(logic, "highlightColor", new Color(1f, 0.80f, 0.30f, 1f)); // warm amber = next click
 
             SetRef(logic, "uiAudio", audio);
             SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
@@ -285,21 +288,15 @@ public static partial class OpenLabSceneBuilder
     }
 
     private static GameObject BuildGuidedStartPanel(Scene scene, Camera cam,
-        out UIFollowPlayer follow, out Button startButton, out Button skipButton,
+        out Button startButton, out Button skipButton,
         out TextMeshProUGUI introLabel, out TypewriterEffect introTypewriter, out UIPanelTransition transition)
     {
-        Vector3 eye = cam.transform.position;
-        Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-        if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
-        const float distance = 1.4f;
-        Vector3 pos = eye + fwd * distance;
-        Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
+        Vector3 pos = FixedPanelPosition(cam, LeftPanelForward, LeftPanelRight, LeftPanelUp);
+        Quaternion rot = InitialFacingRotation(pos, cam, LeftPanelTilt);
 
         Canvas canvas = AddWorldCanvas(scene, "Guided Start Canvas", cam, 820f, 520f, 0.00115f, pos, rot, 18);
-        AddUiFollow(canvas, cam, distance, 0f, 0f);
+        AddWorldBillboard(canvas, cam, LeftPanelTilt);
         GameObject anchor = canvas.transform.parent.gameObject;
-        follow = anchor.GetComponent<UIFollowPlayer>();
-        if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
         transition = canvas.gameObject.AddComponent<UIPanelTransition>();
         SetProp(transition, "deactivateOnHide", true);
 
@@ -315,6 +312,7 @@ public static partial class OpenLabSceneBuilder
         NewText("Intro Header", introCard.transform, 16f, -14f, 684f, 18f, "BEFORE YOU START", 13f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.2f);
         introLabel = NewText("Intro Text", introCard.transform, 16f, -42f, 684f, 140f,
             "", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        EnableAutoSize(introLabel, 13f, 18f);
         introTypewriter = introLabel.gameObject.AddComponent<TypewriterEffect>();
         SetProp(introTypewriter, "charactersPerSecond", 55f);
 
@@ -333,21 +331,15 @@ public static partial class OpenLabSceneBuilder
     }
 
     private static GameObject BuildGuidedCompletionPanel(Scene scene, Camera cam,
-        out UIFollowPlayer follow, out Button doItAgainButton, out Button nextButton, out Button menuButton,
+        out Button doItAgainButton, out Button nextButton, out Button menuButton,
         out TextMeshProUGUI comingSoonLabel)
     {
-        Vector3 eye = cam.transform.position;
-        Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-        if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
-        const float distance = 1.4f;
-        Vector3 pos = eye + fwd * distance;
-        Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
+        Vector3 pos = FixedPanelPosition(cam, LeftPanelForward, LeftPanelRight, LeftPanelUp);
+        Quaternion rot = InitialFacingRotation(pos, cam, LeftPanelTilt);
 
         Canvas canvas = AddWorldCanvas(scene, "Guided Completion Canvas", cam, 760f, 360f, 0.0012f, pos, rot, 18);
-        AddUiFollow(canvas, cam, distance, 0f, 0f);
+        AddWorldBillboard(canvas, cam, LeftPanelTilt);
         GameObject anchor = canvas.transform.parent.gameObject;
-        follow = anchor.GetComponent<UIFollowPlayer>();
-        if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
 
         Transform cr = canvas.transform;
         NewImage("Completion Panel", cr, 16f, -16f, 728f, 328f, "flat_panel", Color.white, true, false);
@@ -377,28 +369,22 @@ public static partial class OpenLabSceneBuilder
 
     // ------------------------------------------------------------------ warning popup
 
-    // The warning canvas follows the player with the Warning* offsets above, set on its
-    // UIFollowPlayer component at build time. Change them there (or on the
-    // "Guided Warning Canvas Anchor" object in the Level01 scene) to move it.
+    // The warning canvas sits at the fixed Warning* position above and turns to face the
+    // player via WorldBillboard (yaw only + fixed tilt). It never follows the player.
     private static GameObject BuildGuidedWarningPanel(Scene scene, Camera cam,
-        out UIFollowPlayer follow, out UIPanelTransition transition,
+        out UIPanelTransition transition,
         out TextMeshProUGUI severityLabel, out TextMeshProUGUI titleLabel, out TextMeshProUGUI bodyLabel,
         out TriangleGraphic triangle, out Image accent,
         out Button troubleshootButton, out TextMeshProUGUI troubleshootLabel, out Button runAnywayButton)
     {
-        Vector3 eye = cam.transform.position;
-        Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-        if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
-        Vector3 pos = eye + fwd * WarningDistance;
-        Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
+        Vector3 pos = FixedPanelPosition(cam, WarningForward, WarningRight, WarningUp);
+        Quaternion rot = InitialFacingRotation(pos, cam, WarningTilt);
 
         const float w = 660f;
         const float h = 300f;
         Canvas canvas = AddWorldCanvas(scene, "Guided Warning Canvas", cam, w, h, GuideScale, pos, rot, 22);
-        AddUiFollow(canvas, cam, WarningDistance, WarningLateral, WarningVertical);
+        AddWorldBillboard(canvas, cam, WarningTilt);
         GameObject anchor = canvas.transform.parent.gameObject;
-        follow = anchor.GetComponent<UIFollowPlayer>();
-        if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
 
         transition = canvas.gameObject.AddComponent<UIPanelTransition>();
         SetProp(transition, "deactivateOnHide", true);
@@ -418,6 +404,7 @@ public static partial class OpenLabSceneBuilder
         severityLabel = NewText("Severity", cr, 166f, -34f, 440f, 18f, "MEDIUM RISK", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
         titleLabel = NewText("Warning Title", cr, 166f, -54f, 440f, 36f, "LED is reversed", 24f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
         bodyLabel = NewText("Warning Body", cr, 166f, -96f, 440f, 88f, "", 17f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        EnableAutoSize(bodyLabel, 12.5f, 17f);
 
         AddDivider(cr, 40f, -204f, 580f, 1.5f, panelLine);
 
@@ -431,6 +418,27 @@ public static partial class OpenLabSceneBuilder
 
         anchor.SetActive(false);
         return anchor;
+    }
+
+    // Fixed world point measured in the player's starting view frame:
+    // forward along the flat view direction, right = player's right, up = world up.
+    private static Vector3 FixedPanelPosition(Camera cam, float forward, float right, float up)
+    {
+        Vector3 flatForward = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
+        if (flatForward.sqrMagnitude < 0.0001f) flatForward = Vector3.forward;
+        flatForward.Normalize();
+        Vector3 flatRight = Vector3.Cross(Vector3.up, flatForward).normalized;
+        return cam.transform.position + flatForward * forward + flatRight * right + Vector3.up * up;
+    }
+
+    // Initial facing rotation at edit time (matches WorldBillboard at runtime: yaw toward the
+    // player, plus the fixed pitch tilt).
+    private static Quaternion InitialFacingRotation(Vector3 position, Camera cam, float tiltDegrees)
+    {
+        Vector3 away = position - cam.transform.position;
+        away.y = 0f;
+        if (away.sqrMagnitude < 0.0001f) away = cam.transform.forward;
+        return Quaternion.LookRotation(away.normalized, Vector3.up) * Quaternion.Euler(tiltDegrees, 0f, 0f);
     }
 
     private static Camera FindSceneCamera(Scene scene)
@@ -524,16 +532,58 @@ public static partial class OpenLabSceneBuilder
         SetRef(logic, "uiAudio", audio);
         SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
 
-        // Keep the shop panel in front of the player the whole time it is open.
-        Transform shopPanel = FindSceneTransformByName(lab, "ShopPanel");
-        if (shopPanel != null)
+        // The shop panel is fixed in the world to the player's right and turns to face
+        // the player (yaw only + slight tilt). It never follows the player.
+        Transform shopCanvas = FindSceneTransformByName(lab, "ShopCanvas");
+        if (shopCanvas != null)
         {
-            UIFollowPlayer shopFollow = shopPanel.GetComponent<UIFollowPlayer>();
-            if (shopFollow == null) shopFollow = shopPanel.gameObject.AddComponent<UIFollowPlayer>();
-            SetRef(shopFollow, "playerHead", cam.transform);
-            SetProp(shopFollow, "distance", 1.0f);
-            SetProp(shopFollow, "lateralOffset", 0f);
-            SetProp(shopFollow, "verticalOffset", 0f);
+            // Parent the shop canvas under a plain anchor transform so its fixed world
+            // placement is unambiguous (root RectTransforms derive position from their
+            // anchors). The anchor carries WorldBillboard; the canvas stays at local zero.
+            // Reuse an existing anchor so rebuilding never destroys the shop canvas along with it.
+            Transform shopAnchor = FindSceneTransformByName(lab, "Shop Canvas Anchor");
+            if (shopAnchor == null)
+            {
+                GameObject shopAnchorGo = new GameObject("Shop Canvas Anchor");
+                SceneManager.MoveGameObjectToScene(shopAnchorGo, lab);
+                shopAnchor = shopAnchorGo.transform;
+            }
+            else
+            {
+                WorldBillboard oldAnchorBillboard = shopAnchor.GetComponent<WorldBillboard>();
+                if (oldAnchorBillboard != null) Object.DestroyImmediate(oldAnchorBillboard);
+            }
+
+            Vector3 shopPos = FixedPanelPosition(cam, ShopForward, ShopRight, ShopUp);
+            Quaternion shopRot = InitialFacingRotation(shopPos, cam, ShopTilt);
+            shopAnchor.SetPositionAndRotation(shopPos, shopRot);
+
+            Vector3 shopScale = shopCanvas.localScale;
+            shopCanvas.SetParent(shopAnchor, false);
+            shopCanvas.localPosition = Vector3.zero;
+            shopCanvas.localRotation = Quaternion.identity;
+            shopCanvas.localScale = shopScale.sqrMagnitude > 0.000001f ? shopScale : Vector3.one * 0.001f;
+            RectTransform shopRt = shopCanvas as RectTransform;
+            if (shopRt != null)
+            {
+                shopRt.anchorMin = new Vector2(0.5f, 0.5f);
+                shopRt.anchorMax = new Vector2(0.5f, 0.5f);
+                shopRt.pivot = new Vector2(0.5f, 0.5f);
+                shopRt.anchoredPosition = Vector2.zero;
+            }
+
+            // Remove any old follow-player / billboard components from earlier builds.
+            foreach (Transform t in shopCanvas.GetComponentsInChildren<Transform>(true))
+            {
+                UIFollowPlayer oldFollow = t.GetComponent<UIFollowPlayer>();
+                if (oldFollow != null) Object.DestroyImmediate(oldFollow);
+                WorldBillboard oldBillboard = t.GetComponent<WorldBillboard>();
+                if (oldBillboard != null) Object.DestroyImmediate(oldBillboard);
+            }
+
+            WorldBillboard billboard = shopAnchor.gameObject.AddComponent<WorldBillboard>();
+            SetRef(billboard, "playerHead", cam.transform);
+            SetProp(billboard, "tiltDegrees", ShopTilt);
         }
 
         BuildDeleteLabelUI(lab, cam);
