@@ -7,75 +7,107 @@ Unity editor (Edit mode only, scenes must not have unsaved changes).
 
 ---
 
-## 1. Task panel (the "current task" panel beside the breadboard)
+## 1. Task / Assistant panel (single follow panel for the whole experiment)
 
-**Position** — `Assets/Scripts/Editor/OpenLabSceneBuilder.Guided.cs`, in
-`BuildLevel01Scene()`:
+The old separate task panel and assistant panel are merged into **one** panel
+("LAB ASSISTANT") that follows the player continuously via `UIFollowPlayer`
+(yaw only, stays upright). It carries the live instruction (typewriter), the
+supporting detail line (typewriter), step progress, outcome view and footer
+buttons. It no longer stays fixed beside the breadboard.
+
+**Placement / follow** — top of `Assets/Scripts/Editor/OpenLabSceneBuilder.Guided.cs`:
 
 ```csharp
-// TASK PANEL POSITION (customisation):
-const float taskPanelAboveBoard  = 1.00f;   // metres above the board top
-const float taskPanelAlongBoard   = 1.35f;  // metres from board centre along the wall
-const float taskPanelOutFromWall  = 0.30f;  // metres in front of the bench side
+// TASK / ASSISTANT PANEL PLACEMENT (customisation):
+private const float TaskDistance = 1.50f;  // metres in front of the player's eyes
+private const float TaskLateral  = 0f;     // metres to the player's RIGHT (negative = left)
+private const float TaskVertical = -0.80f; // metres DOWN from eye line (negative = lower)
 ```
 
-- Raise/lower: change `taskPanelAboveBoard`
-- Slide along the breadboard: change `taskPanelAlongBoard` (negative moves it the other way)
-- Push closer/further from the player: change `taskPanelOutFromWall`
+Defaults sit just below the shop panel so it never covers shop buttons.
+You can also tweak those three values on the `UIFollowPlayer` of the
+**Guided Learning Canvas Anchor** in `Level01.unity` after a rebuild.
 
 **Size / scale** — same file, top constants:
 
 ```csharp
-private const float GuideCanvasW = 880f;   // canvas width in px
-private const float GuideCanvasH = 400f;   // canvas height in px
-private const float GuideScale   = 0.00185f; // world size multiplier (smaller = smaller panel)
+private const float GuideCanvasW = 660f;     // canvas width in px
+private const float GuideCanvasH = 300f;     // canvas height in px
+private const float GuideScale   = 0.00112f; // world size multiplier (smaller = smaller panel)
 ```
 
-**Typewriter speed** — same file, where the task label is built:
-`SetProp(taskTypewriter, "charactersPerSecond", 45f);`
+**Typewriter speed** — same file, where the labels are built:
+```csharp
+SetProp(taskTypewriter,       "charactersPerSecond", 55f); // main line
+SetProp(taskDetailTypewriter, "charactersPerSecond", 85f); // detail line
+```
 (higher = faster; 0 = instant)
 
-The panel always faces the player (yaw only, `WorldBillboard` on the anchor).
-At runtime, its position never moves — only the rotation turns toward the player.
+**Wording** — all situational / assistant text lives in
+`Assets/Scripts/Menu/GuidedInstructionEngine.cs`:
+- `DescribeMissingParts()` — what part is next and the "press B to open the shop" prompt
+- `DescribeShop()` / `NeededCategoryReason()` / `NeededComponentReason()` — step-by-step shop clicks
+- `DescribeDisposal()` — why a wrong battery/resistor/capacitor is bad and how to scrap it in the red delete bin
+- `DescribeWiring()` / `DescribePowerCheck()` — battery placement, LED/resistor placement, wiring and power-on steps
+- every message is `Msg(stepIndex, instruction, detail)`.
 
 ---
 
-## 2. Assistant panel (the small helper panel, bottom-right of view)
+## 2. Warning popup (separate follow panel, shown on electrical risk)
 
-**Position** — `OpenLabSceneBuilder.Guided.cs`, constants above
-`BuildGuidedAssistantPanel()`:
+A second, independent panel pops up in front of the player whenever the circuit
+has a **reversed LED** (medium risk, amber triangle) or **too much current**
+(high risk, red triangle). It is built by `BuildGuidedWarningPanel()` in
+`OpenLabSceneBuilder.Guided.cs` as `Guided Warning Canvas`.
 
 ```csharp
-// ASSISTANT PANEL PLACEMENT (customisation):
-private const float AssistantDistance = 1.35f;  // metres in front of the player's eyes
-private const float AssistantLateral = 0.52f;  // metres to the player's RIGHT (negative = left)
-private const float AssistantVertical = -0.32f; // metres DOWN from eye line (negative = lower)
+// WARNING POPUP PLACEMENT (customisation):
+private const float WarningDistance = 0.90f; // metres in front of the player's eyes
+private const float WarningLateral  = 0f;    // metres to the player's RIGHT (negative = left)
+private const float WarningVertical = 0f;    // metres DOWN from eye line (negative = lower)
 ```
 
-- It follows the player continuously (via `UIFollowPlayer`).
-- For a **top-right** feel instead of bottom-right: change `AssistantVertical` to `+0.35f`.
+`WarningDistance` is kept closer than the shop panel (1.0 m) so the warning always
+sits in front of an open shop and `Troubleshoot` / `Run Anyway` stay clickable.
 
-**Size** — same function, the `AddWorldCanvas(...)` call:
-`AddWorldCanvas(scene, "Guided Assistant Canvas", cam, 430f, 190f, 0.0012f, ...)`
-(width px, height px, world scale)
-
-**How long positive messages stay** — `GuidedLevelController.cs` (runtime component):
-`[SerializeField] private float assistantPositiveSeconds = 4f;`
-(also editable on the "Guided Controller" object in the Level01 scene Inspector)
-
-**Typewriter speed** — in the builder: `SetProp(assistantTypewriter, "charactersPerSecond", 70f);`
-
-**When it shows / hides** — driven by `GuidedInstructionEngine.EvaluateAssistant()` in
-`GuidedInstructionEngine.cs`:
-- Corrective messages (wrong battery, wrong resistor, unneeded capacitor) stay visible
-  while the problem exists and hide automatically when fixed.
-- Positive messages (part owned / placed / wired / complete) each show once and
-  auto-hide after `assistantPositiveSeconds`.
-- Hidden otherwise.
+- Canvas: 660x300 px, `GuideScale`, sorting order 22 (above the task panel and shop).
+- Triangle icon: `Assets/Scripts/Menu/TriangleGraphic.cs` (a UI mesh triangle; its colour is the risk colour).
+- Risk colours and highlight tint — `GuidedLevelController.cs`, editable on the
+  **Guided Controller** in `Level01` without a rebuild:
+  `mediumRiskColor` (amber), `highRiskColor` (red), `highlightColor` (cyan, for shop buttons).
+- **Troubleshoot** hides the popup and feeds step-by-step fix text into the single
+  task/assistant panel (`ShowTroubleshootTask()`), staying there while the warning condition
+  persists without re-opening the popup.
+- **Run Anyway** closes the popup and shows the outcome (`LED stayed off` / `LED burned out`,
+  `ShowOutcome()`) inside the task panel until the circuit is changed.
 
 ---
 
-## 3. Start panel (follows the player until Start is pressed)
+## 3. Guided shop order, button gating and highlight (Level01 only)
+
+Guided Experiment 01 enforces this purchase order:
+**5v Battery → 330Ω Resistor → LED (any value) → 2 Jumper Wires** → then placement,
+wiring and power-on. The sandbox `Lab` scene is unaffected; the restriction lives in
+`GuidedLevelController.ApplyShopGuidance()` and `GuidedInstructionEngine` (`FillNeededPart`,
+`DescribeShop`) and only runs when the `Guided Controller` exists (Level01).
+
+- While the shop is open, categories/components that are **not** the next needed part are
+  disabled. Value buttons and **Spawn** stay clickable on purpose, so a wrong value can be
+  bought and then corrected.
+- If the player buys a wrong value (e.g. 10v battery, non-330Ω resistor) or an unneeded part
+  (capacitor), the task/assistant panel explains **why it is bad** and tells them to pick it
+  up and release it over the red delete bin. Once it is binned, guidance returns to the
+  correct part.
+- The next control to click is outlined with a pulsing cyan border (`UIButtonHighlight.cs`,
+  attached at runtime; colour = `highlightColor` on `Guided Controller`):
+  category button → component button → value button (all value buttons for LED) → Spawn.
+- `ShopUI.cs` exposes read-only state for this: `CategoryButtons`, `ComponentButtons`,
+  `ValueButtons`, `ConfirmButton`, `HasSelectedCategory`, `SelectedCategory` and the
+  `StateChanged` event, so the guide refreshes immediately on every shop change.
+
+---
+
+## 4. Start panel (follows the player until Start is pressed)
 
 **Follow distance** — `BuildGuidedStartPanel()` in `OpenLabSceneBuilder.Guided.cs`:
 `const float distance = 1.4f;`
@@ -92,7 +124,7 @@ Speed: builder line `SetProp(introTypewriter, "charactersPerSecond", 55f);`
 
 ---
 
-## 4. Completion panel (appears once, fixed in front of the player)
+## 5. Completion panel (appears once, fixed in front of the player)
 
 On completion it snaps in front of the player once, then **stops following** so it stays
 put while looking around. Distance: `BuildGuidedCompletionPanel()`, `const float distance = 1.4f;`.
@@ -102,7 +134,7 @@ Buttons: **Do It Again** (reloads Level01 fresh), **Next Experiment** (coming-so
 
 ---
 
-## 5. Pre-Start gating
+## 6. Pre-Start gating
 
 Until **Start** is pressed, these are disabled automatically:
 - Shop (`ShopInputHandler`) — no B / Space shop toggling
@@ -115,7 +147,7 @@ before the first shop purchase, so nothing else needs gating.
 
 ---
 
-## 6. Skybox and window glass (Lab environment)
+## 7. Skybox and window glass (Lab environment)
 
 - Sky material: `Assets/Materials/OpenLab/OpenLab_LabSky.mat` (uses the project's
   `Custom/OpenLabSkybox` shader). Daytime blue gradient; tweak colors in the Inspector
@@ -126,7 +158,7 @@ before the first shop purchase, so nothing else needs gating.
 
 ---
 
-## 7. Shop restyle (flat style, icons untouched)
+## 8. Shop restyle (flat style, icons untouched)
 
 Done by `RestyleShopUI()` in `OpenLabSceneBuilder.Guided.cs`, called from
 `BuildLabHub()`. It re-skins:
@@ -138,7 +170,7 @@ Done by `RestyleShopUI()` in `OpenLabSceneBuilder.Guided.cs`, called from
 
 ---
 
-## 8. Battery placement on the breadboard
+## 9. Battery placement on the breadboard
 
 `Assets/Scripts/Snapping/BatteryPlacement.cs` (runtime component added automatically to
 every battery) snaps the held battery upright into the nearest hole-free strip between the
@@ -165,8 +197,10 @@ upright pose, edit `UprightRotation` (`Quaternion.Euler(270f, 0f, 0f)`).
 2. In Unity (Edit mode): **OpenLab VR → Rebuild Menu Scenes**.
 3. The builder regenerates `MainMenu`, `LevelSelect`, `Level01` and refreshes `Lab`.
    `Level01` is a copy of `Lab` plus the guided HUD, so Lab-side changes carry over
-   automatically.
+   automatically. A rebuild is **required** for the merged task/assistant panel, the new
+   warning popup canvas and the removed old assistant panel (`Guided Assistant Canvas`).
 4. Test in Play mode.
 
-> Text-only changes (intro text, assistant timing) can be made directly on the
-> **Guided Controller** object in `Level01.unity` without a rebuild.
+> Inspector-only changes (risk colours, highlight tint, `introText`, start/warning follow
+> offsets) can be made directly on the **Guided Controller** / panel anchors in
+> `Level01.unity` without a rebuild. Text and layout built by the builder still need a rebuild.
