@@ -7,16 +7,16 @@ using UnityEngine.XR.Interaction.Toolkit;
 /// <summary>
 /// Guided Learning - Experiment 01 ("Light the LED safely").
 ///
-/// Panels:
-///   Start panel      - follows the player, typewriter intro, Skip + Start buttons.
-///   Task / Assistant - one follow panel (bottom centre) that acts as the player's
-///                      lab assistant: live situation-aware text, typewriter reveal,
-///                      step progress, shop button outlines and guided shop order.
-///   Warning popup    - separate panel that pops up in front of the player with a
-///                      risk-coloured triangle; Troubleshoot shows fix steps in the
-///                      task/assistant panel, Run Anyway shows the outcome.
+/// Panels (all fixed in the world, none follows the player; each only turns in yaw
+/// to face the player via WorldBillboard):
+///   Start panel      - fixed on the player's left, typewriter intro, Skip + Start buttons.
+///   Task / Assistant - same fixed left spot: live situation-aware text, typewriter
+///                      reveal, step progress, shop button highlights and guided shop order.
+///   Warning popup    - separate fixed alarm panel high in front with a risk-coloured
+///                      triangle; Troubleshoot shows fix steps in the task/assistant
+///                      panel, Run Anyway shows the outcome.
 ///   Outcome view     - inside the task panel after Run Anyway.
-///   Completion panel - fixed in front of the player once; Do It Again reloads
+///   Completion panel - appears at the fixed left spot on success; Do It Again reloads
 ///                      the experiment, Next Experiment (coming soon) and Menu.
 ///
 /// Before Start everything is gated: shop, menu shortcut, locomotion and the
@@ -26,15 +26,15 @@ public class GuidedLevelController : MonoBehaviour
 {
     [Header("Start")]
     [SerializeField] private GameObject startPanelRoot;
-    [SerializeField] private UIFollowPlayer startFollow;
     [SerializeField] private Button startButton;
     [SerializeField] private Button skipButton;
     [SerializeField] private TextMeshProUGUI introLabel;
     [SerializeField] private TypewriterEffect introTypewriter;
     [SerializeField] private UIPanelTransition startTransition;
     [SerializeField] private string introText =
-        "Welcome to Experiment 01. I am your lab assistant. Together we will build a real circuit: a 5 V battery, a 330 \u2126 resistor, an LED and two jumper wires. " +
-        "Watch this panel and I will tell you exactly what to do next, including how to buy each part from the shop.";
+        "Welcome to Experiment 01: Light the LED safely. You will build a circuit with a 5v battery, a 330 \u03a9 resistor, an LED and 2 jumper wires. " +
+        "This panel on your left always shows your exact next step - including which shop buttons to click. " +
+        "Press B on your right controller (or Space on the keyboard) to open the shop.";
 
     [Header("Task / Assistant Panel")]
     [SerializeField] private GameObject mainPanelRoot;
@@ -55,7 +55,6 @@ public class GuidedLevelController : MonoBehaviour
 
     [Header("Warning Popup")]
     [SerializeField] private GameObject warningPanelRoot;
-    [SerializeField] private UIFollowPlayer warningFollow;
     [SerializeField] private UIPanelTransition warningTransition;
     [SerializeField] private TextMeshProUGUI warningSeverityLabel;
     [SerializeField] private TextMeshProUGUI warningTitleLabel;
@@ -74,7 +73,6 @@ public class GuidedLevelController : MonoBehaviour
 
     [Header("Completion")]
     [SerializeField] private GameObject completionPanelRoot;
-    [SerializeField] private UIFollowPlayer completionFollow;
     [SerializeField] private Button doItAgainButton;
     [SerializeField] private Button nextExperimentButton;
     [SerializeField] private Button menuButton;
@@ -89,7 +87,7 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private float statusCheckInterval = 0.2f;
     [SerializeField] private Color mediumRiskColor = new Color(1f, 0.76f, 0.42f, 1f);
     [SerializeField] private Color highRiskColor = new Color(1f, 0.52f, 0.47f, 1f);
-    [SerializeField] private Color highlightColor = new Color(0.52f, 0.87f, 1f, 1f);
+    [SerializeField] private Color highlightColor = new Color(1f, 0.80f, 0.30f, 1f);
 
     [Header("Audio")]
     [SerializeField] private AudioSource uiAudio;
@@ -175,7 +173,6 @@ public class GuidedLevelController : MonoBehaviour
         if (completionPanelRoot != null) completionPanelRoot.SetActive(false);
         if (warningPanelRoot != null) warningPanelRoot.SetActive(false);
         if (startPanelRoot != null) startPanelRoot.SetActive(true);
-        if (startFollow != null) startFollow.SnapToPlayer();
         if (startTransition != null) startTransition.ShowInstant();
 
         ApplyInstructionsState();
@@ -268,7 +265,6 @@ public class GuidedLevelController : MonoBehaviour
 
         if (startTransition != null) startTransition.Hide();
         else if (startPanelRoot != null) startPanelRoot.SetActive(false);
-        if (startFollow != null) startFollow.enabled = false; // stop following once hidden
 
         if (mainPanelRoot != null) mainPanelRoot.SetActive(true);
         if (mainTransition != null) mainTransition.Show();
@@ -607,14 +603,19 @@ public class GuidedLevelController : MonoBehaviour
         if (kind == WarningKind.Reversed)
         {
             ApplyTaskText(
-                "Troubleshooting: the LED is reversed.",
-                "1. Pull the LED out of the breadboard. 2. Turn it around so the longer leg (anode) faces the resistor and battery + side. 3. Push both legs into free holes in the same row. I will clear this warning once it is oriented correctly.");
+                "Troubleshooting: turn the reversed LED around.",
+                "1. Hold the trigger on the LED for 1.5 seconds to pull it out. " +
+                "2. Flip it: the longer leg (anode) must share a strip with a resistor leg (resistor side); the shorter leg (cathode) goes to the battery - side. " +
+                "3. Push both legs into the same two free strips. The warning clears as soon as current can flow.");
         }
         else
         {
             ApplyTaskText(
-                "Troubleshooting: too much current is flowing through the LED.",
-                "1. Switch the battery off. 2. Put the 330 \u03a9 resistor in series between the battery + wire and the LED's longer leg (anode). 3. Check the LED, reconnect and switch the battery on. 330 \u03a9 keeps the current near 9 mA, safely below the 20 mA limit.");
+                "Troubleshooting: put the 330 \u03a9 resistor in series with the LED.",
+                "1. Lift the battery off the board to cut power. " +
+                "2. Check: battery + \u2192 wire \u2192 resistor leg 1; resistor leg 2 shares a strip with the LED's longer leg (anode); LED's shorter leg (cathode) \u2192 wire \u2192 battery -. " +
+                "3. Not 330 \u03a9? Hold the trigger on the resistor for 1.5 s, bin it, and buy a 330 \u03a9 resistor in the shop. " +
+                "4. Put the battery back on a free flat strip. 330 \u03a9 keeps the current near 9 mA (limit 20 mA).");
         }
         UpdateProgress("TROUBLESHOOTING");
     }
@@ -623,7 +624,6 @@ public class GuidedLevelController : MonoBehaviour
     {
         bool high = kind == WarningKind.Overcurrent;
         Color risk = high ? highRiskColor : mediumRiskColor;
-        bool changed = _activeWarning != kind || _warningLed != led;
 
         _activeWarning = kind;
         _warningLed = led;
@@ -649,12 +649,12 @@ public class GuidedLevelController : MonoBehaviour
             {
                 float current = led != null ? led.overcurrentCurrent : 0f;
                 float limit = led != null ? led.maxSafeCurrent : 0.03f;
-                body = "About " + FormatCurrent(current) + " would flow through this LED. Safe limit: " +
-                       FormatCurrent(limit) + ".";
+                body = "About " + FormatCurrent(current) + " would flow through this LED; its safe limit is " +
+                       FormatCurrent(limit) + ". Click Troubleshoot for the exact fix steps, or Run Anyway to see what happens.";
             }
             else
             {
-                body = "Current cannot flow through this LED, so it will stay off.";
+                body = "The LED is backwards, so current cannot flow and it stays off. Click Troubleshoot for the exact fix steps, or Run Anyway to see what happens.";
             }
 
             if (warningBodyLabel.text != body) warningBodyLabel.text = body;
@@ -662,14 +662,13 @@ public class GuidedLevelController : MonoBehaviour
 
         if (warningPanelRoot != null)
         {
-            // The hide animation deactivates the canvas (child of the follow anchor),
+            // The hide animation deactivates the canvas (child of the fixed anchor),
             // so the canvas itself must be re-activated before showing again.
             GameObject warningCanvas = warningTransition != null ? warningTransition.gameObject : warningPanelRoot;
             bool canvasActive = warningCanvas != null && warningCanvas.activeInHierarchy;
 
             if (!_warningPopupVisible || !canvasActive)
             {
-                if (warningFollow != null) warningFollow.SnapToPlayer();
                 warningPanelRoot.SetActive(true);
                 if (warningTransition != null)
                 {
@@ -677,12 +676,14 @@ public class GuidedLevelController : MonoBehaviour
                     warningTransition.HideInstant();
                     warningTransition.Show();
                 }
+                else if (warningCanvas != null)
+                {
+                    warningCanvas.SetActive(true);
+                }
                 _warningPopupVisible = true;
             }
-            else if (changed && warningFollow != null)
-            {
-                warningFollow.SnapToPlayer();
-            }
+            // Already visible: the anchor's WorldBillboard keeps it facing the player,
+            // and the text/colour updates above are enough.
         }
 
         // Tell the player what to do on the single task / assistant panel.
@@ -690,8 +691,8 @@ public class GuidedLevelController : MonoBehaviour
         ApplyInstructionsState();
         SetView(PanelView.Instructions);
         ApplyTaskText(
-            high ? "Warning: too much current is about to burn out the LED." : "Warning: the LED is connected backwards.",
-            "Use Troubleshoot on the warning panel and I will give you the fix step by step - or choose Run Anyway to see what happens.");
+            high ? "Warning: too much current will burn out the LED." : "Warning: the LED is connected backwards.",
+            "Click Troubleshoot on the warning popup above for the exact fix steps, or click Run Anyway to see what happens.");
         UpdateProgress("ATTENTION");
     }
 
@@ -764,8 +765,8 @@ public class GuidedLevelController : MonoBehaviour
                 outcomeBodyLabel.text = blown
                     ? "The LED drew about " + FormatCurrent(_outcomeCurrent) +
                       ", above its " + FormatCurrent(_outcomeLimit) +
-                      " safe limit, so it burned out. Add a 330 \u2126 resistor in series and replace the LED."
-                    : "The LED was connected backwards, so current could not flow. Swap its two legs to let it light.";
+                      " limit, so it burned out. Hold the trigger on it for 1.5 seconds to pull it out, bin it, buy a new LED, and fit the 330 \u03a9 resistor in series between battery + and the LED's longer leg (anode)."
+                    : "The LED is backwards, so no current can flow. Hold the trigger on it for 1.5 seconds to pull it out, turn it so the longer leg (anode) is on the resistor side and the shorter leg (cathode) on the battery - side, then push it back into the same strips.";
             }
             if (outcomeOverlineLabel != null) outcomeOverlineLabel.color = risk;
 
@@ -919,17 +920,10 @@ public class GuidedLevelController : MonoBehaviour
             else mainPanelRoot.SetActive(false);
         }
 
-        // Fixed in the middle of the view once: snap in front of the player,
-        // then stop following so it stays put while they celebrate / look around.
+        // Fixed on the player's left (same fixed spot as the task panel, which just
+        // hid) and turned to face the player by its WorldBillboard.
         if (completionPanelRoot != null)
-        {
             completionPanelRoot.SetActive(true);
-            if (completionFollow != null)
-            {
-                completionFollow.SnapToPlayer();
-                completionFollow.enabled = false;
-            }
-        }
         if (comingSoonLabel != null) comingSoonLabel.gameObject.SetActive(false);
         if (uiAudio != null && completeClip != null) uiAudio.PlayOneShot(completeClip);
     }

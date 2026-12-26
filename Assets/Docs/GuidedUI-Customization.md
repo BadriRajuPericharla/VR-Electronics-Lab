@@ -7,26 +7,53 @@ Unity editor (Edit mode only, scenes must not have unsaved changes).
 
 ---
 
-## 1. Task / Assistant panel (single follow panel for the whole experiment)
+## 1. Task / Assistant panel (single FIXED panel for the whole experiment)
 
 The old separate task panel and assistant panel are merged into **one** panel
-("LAB ASSISTANT") that follows the player continuously via `UIFollowPlayer`
-(yaw only, stays upright). It carries the live instruction (typewriter), the
-supporting detail line (typewriter), step progress, outcome view and footer
-buttons. It no longer stays fixed beside the breadboard.
+("LAB ASSISTANT"). It is **bolted to a fixed world position** on the player's left
+and only turns in yaw to face the player via `WorldBillboard` (with a small fixed
+pitch tilt). **No panel follows the player.** It carries the live instruction
+(typewriter), the supporting detail line (typewriter), step progress, outcome view
+and footer buttons.
 
-**Placement / follow** — top of `Assets/Scripts/Editor/OpenLabSceneBuilder.Guided.cs`:
+**Placement** — top of `Assets/Scripts/Editor/OpenLabSceneBuilder.Guided.cs`.
+All guided panels and the shop share one fixed-anchor system, measured from the
+player's starting eye point:
 
 ```csharp
-// TASK / ASSISTANT PANEL PLACEMENT (customisation):
-private const float TaskDistance = 1.50f;  // metres in front of the player's eyes
-private const float TaskLateral  = 0f;     // metres to the player's RIGHT (negative = left)
-private const float TaskVertical = -0.80f; // metres DOWN from eye line (negative = lower)
+// FIXED WORLD PLACEMENT (customisation):
+//   forward - metres along the player's starting view direction (flat, horizontal)
+//   right   - metres to the player's RIGHT (negative = left)
+//   up      - metres above the player's eye line (negative = below)
+//   tilt    - fixed pitch tilt in degrees (negative leans the top toward the player)
+
+// Left panel = Start, Task/Assistant and Completion (same fixed spot, never shown together)
+private const float LeftPanelForward = 1.55f;
+private const float LeftPanelRight   = -1.05f;
+private const float LeftPanelUp      = -0.05f;
+private const float LeftPanelTilt    = -4f;
+
+// Shop panel = fixed to the player's right, clear of the breadboard and delete bin
+private const float ShopForward = 1.50f;
+private const float ShopRight   = 1.45f;
+private const float ShopUp      = -0.05f;
+private const float ShopTilt    = -3f;
+
+// Warning popup = fixed alarm spot high in front, above the breadboard and shop
+private const float WarningForward = 1.60f;
+private const float WarningRight   = 0.15f;
+private const float WarningUp      = 0.52f;
+private const float WarningTilt    = -8f;
 ```
 
-Defaults sit just below the shop panel so it never covers shop buttons.
-You can also tweak those three values on the `UIFollowPlayer` of the
-**Guided Learning Canvas Anchor** in `Level01.unity` after a rebuild.
+These values are applied when the scene is built and are also editable on the
+`WorldBillboard` component of each anchor in `Level01.unity` (change
+`tiltDegrees`; move the anchor transform to re-position without a rebuild).
+
+`WorldBillboard` (`Assets/Scripts/Menu/WorldBillboard.cs`) never changes the
+panel's position: it only sets yaw toward `playerHead` (the main camera) plus
+the fixed pitch `tiltDegrees`. `UIFollowPlayer` is no longer used by any guided
+or shop panel.
 
 **Size / scale** — same file, top constants:
 
@@ -51,30 +78,26 @@ SetProp(taskDetailTypewriter, "charactersPerSecond", 85f); // detail line
 - `DescribeWiring()` / `DescribePowerCheck()` — battery placement, LED/resistor placement, wiring and power-on steps
 - every message is `Msg(stepIndex, instruction, detail)`.
 
+Instruction and detail labels use TMP auto-sizing (`EnableAutoSize` in
+`OpenLabSceneBuilder.UI.cs`), so longer precise wording shrinks slightly to fit
+instead of overflowing the panel.
+
 ---
 
-## 2. Warning popup (separate follow panel, shown on electrical risk)
+## 2. Warning popup (separate FIXED panel, shown on electrical risk)
 
-A second, independent panel pops up in front of the player whenever the circuit
+A second, independent panel appears at its fixed alarm spot whenever the circuit
 has a **reversed LED** (medium risk, amber triangle) or **too much current**
 (high risk, red triangle). It is built by `BuildGuidedWarningPanel()` in
-`OpenLabSceneBuilder.Guided.cs` as `Guided Warning Canvas`.
-
-```csharp
-// WARNING POPUP PLACEMENT (customisation):
-private const float WarningDistance = 0.90f; // metres in front of the player's eyes
-private const float WarningLateral  = 0f;    // metres to the player's RIGHT (negative = left)
-private const float WarningVertical = 0f;    // metres DOWN from eye line (negative = lower)
-```
-
-`WarningDistance` is kept closer than the shop panel (1.0 m) so the warning always
-sits in front of an open shop and `Troubleshoot` / `Run Anyway` stay clickable.
+`OpenLabSceneBuilder.Guided.cs` as `Guided Warning Canvas`, anchored at the
+`WarningForward / WarningRight / WarningUp` fixed position above and turned to
+face the player by `WorldBillboard` (`WarningTilt`). It never follows the player.
 
 - Canvas: 660x300 px, `GuideScale`, sorting order 22 (above the task panel and shop).
 - Triangle icon: `Assets/Scripts/Menu/TriangleGraphic.cs` (a UI mesh triangle; its colour is the risk colour).
 - Risk colours and highlight tint — `GuidedLevelController.cs`, editable on the
   **Guided Controller** in `Level01` without a rebuild:
-  `mediumRiskColor` (amber), `highRiskColor` (red), `highlightColor` (cyan, for shop buttons).
+  `mediumRiskColor` (amber), `highRiskColor` (red), `highlightColor` (warm amber, for shop buttons).
 - **Troubleshoot** hides the popup and feeds step-by-step fix text into the single
   task/assistant panel (`ShowTroubleshootTask()`), staying there while the warning condition
   persists without re-opening the popup.
@@ -98,19 +121,22 @@ wiring and power-on. The sandbox `Lab` scene is unaffected; the restriction live
   (capacitor), the task/assistant panel explains **why it is bad** and tells them to pick it
   up and release it over the red delete bin. Once it is binned, guidance returns to the
   correct part.
-- The next control to click is outlined with a pulsing cyan border (`UIButtonHighlight.cs`,
-  attached at runtime; colour = `highlightColor` on `Guided Controller`):
-  category button → component button → value button (all value buttons for LED) → Spawn.
+- The next control to click gets a runtime highlight (`UIButtonHighlight.cs`, colour =
+  `highlightColor` on `Guided Controller`, warm amber by default): a translucent tinted
+  fill over the button, a bright 4 px frame just outside its edge, and a gentle breathing
+  pulse. Order: category button → component button → value button (all value buttons for
+  LED) → Spawn. The button's own colours, icon and label stay untouched.
 - `ShopUI.cs` exposes read-only state for this: `CategoryButtons`, `ComponentButtons`,
   `ValueButtons`, `ConfirmButton`, `HasSelectedCategory`, `SelectedCategory` and the
   `StateChanged` event, so the guide refreshes immediately on every shop change.
 
 ---
 
-## 4. Start panel (follows the player until Start is pressed)
+## 4. Start panel (fixed on the player's left until Start is pressed)
 
-**Follow distance** — `BuildGuidedStartPanel()` in `OpenLabSceneBuilder.Guided.cs`:
-`const float distance = 1.4f;`
+**Placement** — `BuildGuidedStartPanel()` uses the same fixed `LeftPanel*` anchor as
+the task/assistant panel and turns to face the player via `WorldBillboard`. It never
+follows the player.
 
 **Intro typewriter text & speed** — the text lives in `GuidedLevelController.cs`:
 ```csharp
@@ -124,10 +150,10 @@ Speed: builder line `SetProp(introTypewriter, "charactersPerSecond", 55f);`
 
 ---
 
-## 5. Completion panel (appears once, fixed in front of the player)
+## 5. Completion panel (fixed on the player's left, same spot as the task panel)
 
-On completion it snaps in front of the player once, then **stops following** so it stays
-put while looking around. Distance: `BuildGuidedCompletionPanel()`, `const float distance = 1.4f;`.
+On completion it appears at the fixed `LeftPanel*` anchor (the task panel hides) and
+keeps facing the player via `WorldBillboard`. It never moves.
 
 Buttons: **Do It Again** (reloads Level01 fresh), **Next Experiment** (coming-soon toast),
 **Menu** (returns to Main Menu).
@@ -197,10 +223,11 @@ upright pose, edit `UprightRotation` (`Quaternion.Euler(270f, 0f, 0f)`).
 2. In Unity (Edit mode): **OpenLab VR → Rebuild Menu Scenes**.
 3. The builder regenerates `MainMenu`, `LevelSelect`, `Level01` and refreshes `Lab`.
    `Level01` is a copy of `Lab` plus the guided HUD, so Lab-side changes carry over
-   automatically. A rebuild is **required** for the merged task/assistant panel, the new
-   warning popup canvas and the removed old assistant panel (`Guided Assistant Canvas`).
+   automatically. A rebuild is **required** after changing fixed positions, the new
+   `WorldBillboard`-anchored panels, the warning popup or the fixed shop panel
+   (`Shop Canvas Anchor` in `Lab` / `Level01`).
 4. Test in Play mode.
 
-> Inspector-only changes (risk colours, highlight tint, `introText`, start/warning follow
-> offsets) can be made directly on the **Guided Controller** / panel anchors in
+> Inspector-only changes (risk colours, highlight tint, `introText`, fixed-anchor
+> positions/tilt on the `WorldBillboard` components) can be made directly in
 > `Level01.unity` without a rebuild. Text and layout built by the builder still need a rebuild.
