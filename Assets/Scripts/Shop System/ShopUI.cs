@@ -35,10 +35,29 @@ public class ShopUI : MonoBehaviour
     private bool _isOpen = false;
     private ComponentEntrySO _selectedComponent = null;
     private int _selectedIndex = -1;
+    private bool _hasSelectedCategory = false;
+    private ComponentCategory _selectedCategory = default;
+
+    private readonly Dictionary<ComponentCategory, Button> _categoryButtons = new Dictionary<ComponentCategory, Button>();
+    private readonly Dictionary<ComponentEntrySO, Button> _componentButtons = new Dictionary<ComponentEntrySO, Button>();
+    private readonly List<Button> _valueButtons = new List<Button>();
 
     public bool IsOpen => _isOpen;
     public ComponentEntrySO SelectedComponent => _selectedComponent;
     public int SelectedValueIndex => _selectedIndex;
+    public bool HasSelectedCategory => _hasSelectedCategory;
+    public ComponentCategory SelectedCategory => _selectedCategory;
+    public IReadOnlyList<ComponentEntrySO> AllComponents => allComponents;
+
+    // Read-only access for the guided experiment (Level01) so it can dim
+    // categories/components that are not needed yet and highlight the next click.
+    public IReadOnlyDictionary<ComponentCategory, Button> CategoryButtons => _categoryButtons;
+    public IReadOnlyDictionary<ComponentEntrySO, Button> ComponentButtons => _componentButtons;
+    public IReadOnlyList<Button> ValueButtons => _valueButtons;
+    public Button ConfirmButton => confirmBtn;
+
+    /// <summary>Fired whenever the open state or selection changes (for immediate guide refresh).</summary>
+    public event System.Action StateChanged;
 
 
     private void Start()
@@ -70,6 +89,8 @@ public class ShopUI : MonoBehaviour
             PositionPanelInfrontOfThePlayer();
             ResetSelectionState();
         }
+
+        NotifyStateChanged();
     }
 
     private void PositionPanelInfrontOfThePlayer()
@@ -97,6 +118,8 @@ public class ShopUI : MonoBehaviour
     {
         ClearContainer(componentBtnContainer);
         ResetSelectionState();
+        _selectedCategory = category;
+        _hasSelectedCategory = true;
 
         componentPanel.SetActive(true);
 
@@ -115,8 +138,10 @@ public class ShopUI : MonoBehaviour
 
             btn.GetComponentInChildren<TextMeshProUGUI>().text = comp.componentName;
             btn.onClick.AddListener(() => OnComponentSelected(comp));
+            _componentButtons[comp] = btn;
         }
 
+        NotifyStateChanged();
     }
 
 
@@ -133,6 +158,7 @@ public class ShopUI : MonoBehaviour
             Button btn = Instantiate(categoryBtnPrefab, categoryBtnContainer);
             btn.GetComponentInChildren<TextMeshProUGUI>().text = component.category.ToString();
             btn.onClick.AddListener(() => ShowComponentsForCategory(component.category));
+            _categoryButtons[component.category] = btn;
         }
     }
 
@@ -146,6 +172,7 @@ public class ShopUI : MonoBehaviour
             Button btn = Instantiate(valueBtnPrefab, valueBtnContainer);
             btn.GetComponentInChildren<TextMeshProUGUI>().text = comp.valueLabels[i];
             btn.onClick.AddListener(() => OnvalueSelected(valueIndex));
+            _valueButtons.Add(btn);
         }
     }
 
@@ -153,6 +180,7 @@ public class ShopUI : MonoBehaviour
     {
         _selectedIndex = index;
         confirmBtn.gameObject.SetActive(true);
+        NotifyStateChanged();
     }
 
     private void OnComponentSelected(ComponentEntrySO comp)
@@ -174,6 +202,8 @@ public class ShopUI : MonoBehaviour
             valuePanel.SetActive(true);
             confirmBtn.gameObject.SetActive(true);
         }
+
+        NotifyStateChanged();
     }
 
 
@@ -194,6 +224,9 @@ public class ShopUI : MonoBehaviour
 
     private void ClearContainer(Transform container)
     {
+        if (container == componentBtnContainer) _componentButtons.Clear();
+        if (container == valueBtnContainer) _valueButtons.Clear();
+
         foreach (Transform c in container)
             Destroy(c.gameObject);
     }
@@ -203,9 +236,17 @@ public class ShopUI : MonoBehaviour
     {
         _selectedComponent = null;
         _selectedIndex = -1;
+        _hasSelectedCategory = false;
+        _selectedCategory = default;
         valuePanel.SetActive(false);
         componentPanel.SetActive(false);
         confirmBtn.gameObject.SetActive(false);
         ClearContainer(componentBtnContainer);
+        ClearContainer(valueBtnContainer);
+    }
+
+    private void NotifyStateChanged()
+    {
+        StateChanged?.Invoke();
     }
 }

@@ -2,8 +2,21 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit;
 
+/// <summary>Which shop button the guided assistant should outline right now.</summary>
+public enum GuidedShopTarget
+{
+    None,
+    Category,
+    Component,
+    Value,
+    Spawn,
+    Close
+}
+
 /// <summary>
 /// One live instruction snapshot produced by <see cref="GuidedInstructionEngine"/>.
+/// The task / assistant panel shows Instruction as the main line and Detail as
+/// supporting guidance. Shop fields drive the guided purchase order.
 /// </summary>
 public sealed class GuidedInstruction
 {
@@ -15,19 +28,21 @@ public sealed class GuidedInstruction
     /// <summary>Per-step progress for the plan checklist. Recomputed from live lab state every refresh.</summary>
     public bool[] StepDone;
 
-    // ---------------------------------------------------------------- assistant feedback
-    // The assistant panel shows these when the player does something other than
-    // the current task (corrective) or does the right thing (positive). Both are
-    // optional; when empty the assistant panel stays hidden.
+    // ---------------------------------------------------------------- guided shop policy
+    // While the shop is open the controller disables categories/components that
+    // are not the next needed part, and outlines the next button to click.
 
-    /// <summary>Corrective note: shown while the player is doing something that will not work.</summary>
-    public string AssistantCorrective;
+    /// <summary>Category that must be used next (valid while NeededComponentName is not empty).</summary>
+    public ComponentCategory NeededCategory;
 
-    /// <summary>Positive note: shown briefly when the player does the right thing.</summary>
-    public string AssistantPositive;
+    /// <summary>Component that must be bought next. Empty when all parts are owned.</summary>
+    public string NeededComponentName = "";
 
-    /// <summary>Hint the assistant can add on top of a corrective note (small second line).</summary>
-    public string AssistantHint;
+    /// <summary>Next shop action to outline. Only set while the shop is open.</summary>
+    public GuidedShopTarget ShopTarget = GuidedShopTarget.None;
+
+    /// <summary>Value index to outline for Value target; -2 means any value button.</summary>
+    public int ShopTargetValueIndex = -1;
 }
 
 /// <summary>
@@ -96,82 +111,19 @@ public sealed class GuidedInstructionEngine
         GuidedInstruction result = EvaluateCore(c);
         result.StepIndex = Mathf.Clamp(result.StepIndex, 0, StepCount - 1);
         result.StepDone = BuildStepDone(c, result);
-        EvaluateAssistant(c, result);
+        FillNeededPart(c, result);
         return result;
-    }
-
-    // ------------------------------------------------------------------ assistant panel
-
-    /// <summary>
-    /// Fills the assistant feedback fields. Corrective messages fire when the
-    /// player owns/holds something that will not work for this experiment;
-    /// positive messages fire on meaningful progress (a needed part owned,
-    /// a part placed, wiring complete, LED glowing).
-    /// </summary>
-    private void EvaluateAssistant(Context c, GuidedInstruction result)
-    {
-        // Wrong battery: only warn once the player actually owns one that is not 5V.
-        if (c.Battery != null && !IsPreferredBattery(c.Battery) && !c.NeedsBattery)
-        {
-            result.AssistantCorrective = "That " + FormatVolts(c.Battery.batteryVoltage) +
-                " battery is too strong for this LED. Swap it for a 5 V battery from the shop.";
-            result.AssistantHint = "Delete the strong battery in the delete bin, then shop: Power > Battery > 5v > Spawn.";
-        }
-        else if (c.Battery != null && !IsPreferredBattery(c.Battery) && c.NeedsBattery)
-        {
-            // NeedsBattery already covers "no battery or wrong battery"; keep the
-            // assistant quiet here because the main task already says it.
-            result.AssistantCorrective = "";
-        }
-
-        // Wrong resistor value: owned but not 330.
-        if (c.Resistor != null && !IsPreferredResistor(c.Resistor))
-        {
-            string ohms = FormatOhms(c.Resistor.nominalResistance);
-            if (Mathf.Approximately(c.Resistor.nominalResistance, 0f))
-            {
-                result.AssistantCorrective = "That resistor is a dead short. It cannot protect the LED. Get a 330 \u2126 resistor instead.";
-            }
-            else
-            {
-                result.AssistantCorrective = "Careful: your " + ohms + " resistor is not the recommended 330 \u2126 for this LED.";
-                result.AssistantHint = "330 \u2126 keeps the LED current around 9 mA with the 5 V battery \u2014 safely below its 20 mA limit.";
-            }
-        }
-
-        // Extra parts the experiment does not need.
-        if (c.Capacitors != null && c.Capacitors.Length > 0 && !result.Completed)
-        {
-            result.AssistantCorrective = "A capacitor is not needed for this experiment. You can delete it in the bin.";
-            result.AssistantHint = "This experiment needs: 5 V battery, 330 \u2126 resistor, LED and 2 jumper wires.";
-        }
-
-        // Reversed LED warning is already the main-panel warning; give the
-        // assistant a supportive nudge instead of a second warning.
-        // Positive milestones.
-        if (string.IsNullOrEmpty(result.AssistantCorrective))
-        {
-            bool[] done = result.StepDone;
-            if (done != null && done.Length == StepCount)
-            {
-                if (done[4] && result.Completed)
-                    result.AssistantPositive = "Perfect \u2014 the LED is glowing safely. Well done!";
-                else if (done[3])
-                    result.AssistantPositive = "Wiring complete. Now flip the battery switch on.";
-                else if (done[2])
-                    result.AssistantPositive = "Parts placed. Now connect the two jumper wires.";
-                else if (done[1])
-                    result.AssistantPositive = "Battery placed. Next: the LED and resistor.";
-                else if (done[0])
-                    result.AssistantPositive = "All parts owned. Now place the battery on the breadboard.";
-            }
-        }
     }
 
     private GuidedInstruction EvaluateCore(Context c)
     {
         if (c.Shop != null && c.Shop.IsOpen)
             return DescribeShop(c);
+
+        // If the player bought a component that will not work in this circuit,
+        // first steer them to scrap it in the delete bin.
+        GuidedInstruction disposal = DescribeDisposal(c);
+        if (disposal != null) return disposal;
 
         if (!c.HasAllParts)
             return DescribeMissingParts(c);
@@ -182,16 +134,14 @@ public sealed class GuidedInstructionEngine
         bool batteryHeld = IsHeld(c.Battery.gameObject);
         if (batteryHeld)
         {
-            return Msg(1, "Move the battery over an empty spot on the breadboard.",
-                "Keep holding the trigger. The preview snaps the battery upright into the free strip between the breadboard rows. It turns green on a free spot and red where another part is in the way. Release the trigger to place the battery.");
+            return Msg(1, "Move the battery over an empty strip on the breadboard.",
+                "Keep holding the trigger. The preview snaps upright into the free strip between the holes - green means free, red means blocked. Release the trigger to place it.");
         }
         if (!c.BatteryPlaced)
         {
             string batteryText = FormatVolts(c.Battery.batteryVoltage) + " battery";
-            string detail = "Grab the battery by its body, hold it over the free strip of the breadboard until the hologram preview turns green, then release the trigger.";
-            if (Mathf.Abs(c.Battery.batteryVoltage - PreferredBatteryVoltage) > 0.1f)
-                detail += " 5 V is recommended for this experiment.";
-            return Msg(1, "Pick up the " + batteryText + " and place it on the breadboard.", detail);
+            return Msg(1, "Pick up the " + batteryText + " and place it on the breadboard.",
+                "Grab the battery by its body, hold it over the free strip of the breadboard until the hologram preview turns green, then release the trigger.");
         }
 
         bool ledPlaced = IsSnapped(c.Led);
@@ -205,20 +155,99 @@ public sealed class GuidedInstructionEngine
                     return Msg(2, "Place the LED on the breadboard.",
                         "Push both legs into two free holes in the same row, then release the trigger. The longer leg is the anode.");
                 }
-                return Msg(2, "Pick up the LED and place it on the breadboard.",
-                    "Push its two legs into two free holes in the same row, then release the trigger. The longer leg is the anode.");
+                return Msg(2, "Battery is in place. Pick up the LED and place it on the breadboard.",
+                    "Push both legs into two free holes in the same row, then release the trigger. The longer leg is the anode.");
             }
 
             string detail = IsHeld(c.Resistor.gameObject)
                 ? "Push both legs into two free holes in the same row, then release the trigger."
                 : "Pick it up and push both legs into two free holes in the same row, then release the trigger.";
-            if (Mathf.Abs(c.Resistor.nominalResistance - PreferredResistance) > 1f)
-                detail += " 330 Ω is recommended; yours is " + FormatOhms(c.Resistor.nominalResistance) + ".";
             return Msg(2, IsHeld(c.Resistor.gameObject) ? "Place the resistor on the breadboard." : "Pick up the resistor and place it on the breadboard.", detail);
         }
 
         GuidedInstruction wiring = DescribeWiring(c);
         return wiring;
+    }
+
+    // ------------------------------------------------------------------ guided shop policy
+
+    private static void FillNeededPart(Context c, GuidedInstruction result)
+    {
+        if (result == null) return;
+
+        if (c.NeedsBattery)
+        {
+            result.NeededCategory = ComponentCategory.Power;
+            result.NeededComponentName = "Battery";
+        }
+        else if (c.NeedsResistor)
+        {
+            result.NeededCategory = ComponentCategory.Passive;
+            result.NeededComponentName = "Resistor";
+        }
+        else if (c.NeedsLed)
+        {
+            result.NeededCategory = ComponentCategory.Active;
+            result.NeededComponentName = "LED";
+        }
+        else if (c.NeedsWires)
+        {
+            result.NeededCategory = ComponentCategory.Wires;
+            result.NeededComponentName = "Jumper Wire";
+        }
+        else
+        {
+            result.NeededComponentName = "";
+        }
+    }
+
+    private static GuidedInstruction DescribeDisposal(Context c)
+    {
+        // Wrong battery value (anything other than 5 V).
+        foreach (BatteryComponent battery in c.Batteries)
+        {
+            if (battery == null || IsPreferredBattery(battery)) continue;
+
+            string volts = FormatVolts(battery.batteryVoltage);
+            string how = IsHeld(battery.gameObject)
+                ? "You are holding it now - release it over the red delete bin to scrap it."
+                : "Pick it up and drop it into the red delete bin (release the trigger over the bin).";
+            return Msg(0,
+                "That " + volts + " battery is too strong for this LED - it would destroy the circuit. We need the 5v battery.",
+                how + " Then press B to open the shop and I will take you through the 5v battery.");
+        }
+
+        // Wrong resistor value (anything other than 330 ohm).
+        foreach (ResisterComponent resistor in c.Resistors)
+        {
+            if (resistor == null || resistor.isOpen || IsPreferredResistor(resistor)) continue;
+
+            string ohms = FormatOhms(resistor.nominalResistance);
+            string why = resistor.nominalResistance < PreferredResistance
+                ? "It is too small, so it lets too much current through and can burn the LED."
+                : "It is too high, so it chokes the current and the LED will be dim or stay off.";
+            string how = IsHeld(resistor.gameObject)
+                ? "You are holding it now - release it over the red delete bin to scrap it."
+                : "Pick it up and drop it into the red delete bin (release the trigger over the bin).";
+            return Msg(0,
+                "That " + ohms + " resistor is not right for this circuit - we need 330 \u03a9 to keep the LED current safe.",
+                why + " " + how + " Then press B to open the shop and get the 330 \u03a9 resistor.");
+        }
+
+        // Components that do not belong in Experiment 01 at all.
+        foreach (CapacitorComponent capacitor in c.Capacitors)
+        {
+            if (capacitor == null) continue;
+
+            string how = IsHeld(capacitor.gameObject)
+                ? "You are holding it now - release it over the red delete bin to scrap it."
+                : "Pick it up and drop it into the red delete bin (release the trigger over the bin).";
+            return Msg(0,
+                "A capacitor is not part of this experiment. It would only clutter the circuit.",
+                how + " This experiment needs a 5v battery, a 330 \u03a9 resistor, an LED and 2 jumper wires.");
+        }
+
+        return null;
     }
 
     // ------------------------------------------------------------------ context / inventory
@@ -346,63 +375,46 @@ public sealed class GuidedInstructionEngine
 
         if (c.NeedsBattery)
         {
-            if (c.Battery != null)
-            {
-                instruction = "Press B on your controller to open the shop and purchase a 5V battery instead.";
-                detail = "Your current battery is " + FormatVolts(c.Battery.batteryVoltage) +
-                         ", which is too strong for this LED. Select Power, then Battery, then 5v, then Spawn. On keyboard, press Space to open the shop.";
-            }
-            else
-            {
-                instruction = "Press B on your controller to open the shop, go to the Power section, and purchase a 5V battery.";
-                detail = "Select Power, then Battery, then 5v, then Spawn. 5 V is the safe choice for this LED. On keyboard, press Space to open the shop.";
-            }
+            instruction = "We need a 5 V battery to start this experiment. Press B on your controller to open the shop.";
+            detail = "On keyboard, press Space. Once the shop opens, I will walk you through exactly what to select.";
         }
         else if (c.NeedsResistor)
         {
-            if (c.Resistor != null)
+            if (c.AnyBurnedResistor)
             {
-                instruction = "Press B on your controller to open the shop and purchase a 330Ω resistor instead.";
-                detail = "Your current resistor is " + FormatOhms(c.Resistor.nominalResistance) +
-                         ". Select Passive, then Resistor, then 330Ω, then Spawn. On keyboard, press Space to open the shop.";
-            }
-            else if (c.AnyBurnedResistor)
-            {
-                instruction = "Press B on your controller to open the shop and purchase a new 330Ω resistor.";
-                detail = "Select Passive, then Resistor, then 330Ω, then Spawn. Then remove the burned resistor from the breadboard.";
+                instruction = "The resistor is burned out. Press B to open the shop for a new 330 \u03a9 resistor.";
+                detail = "On keyboard, press Space. Select Passive > Resistor > 330\u03a9 > Spawn, then remove the burned resistor from the board.";
             }
             else
             {
-                instruction = "Press B on your controller to open the shop, go to the Passive section, and purchase a 330Ω resistor.";
-                detail = "Select Passive, then Resistor, then 330Ω, then Spawn. 330 Ω keeps the LED current safe. On keyboard, press Space to open the shop.";
+                instruction = "Good. Next we need a 330 \u03a9 resistor to protect the LED. Press B to open the shop.";
+                detail = "On keyboard, press Space. I will show you which category, component and value to choose.";
             }
         }
         else if (c.NeedsLed)
         {
             if (c.AnyBlownLed)
             {
-                instruction = "Press B on your controller to open the shop and purchase a new LED.";
-                detail = "Select Active, then LED, choose any value, then Spawn. Then remove the burned LED from the breadboard.";
+                instruction = "The LED is burned out. Press B to open the shop for a new LED.";
+                detail = "On keyboard, press Space. Select Active > LED > any value > Spawn, then remove the burned LED from the board.";
             }
             else
             {
-                instruction = "Press B on your controller to open the shop, go to the Active section, and purchase an LED.";
-                detail = "Select Active, then LED, choose any value, then Spawn. Any LED colour works for this experiment. On keyboard, press Space to open the shop.";
+                instruction = "Next we need an LED to light up. Press B on your controller to open the shop.";
+                detail = "On keyboard, press Space. Any LED colour works for this circuit - I will guide the clicks.";
             }
         }
         else
         {
             int missingWires = 2 - c.Wires.Length;
             instruction = missingWires == 1
-                ? "Press B on your controller to open the shop, go to the Wires section, and purchase 1 more jumper wire."
-                : "Press B on your controller to open the shop, go to the Wires section, and purchase 2 jumper wires.";
+                ? "We still need 1 more jumper wire. Press B on your controller to open the shop."
+                : "Now we need 2 jumper wires to connect the circuit. Press B to open the shop.";
             detail = missingWires == 1
-                ? "Select Wires, then Jumper Wire, then Spawn. You need 2 jumper wires in total."
-                : "Select Wires, then Jumper Wire, then Spawn twice. The shop closes after each Spawn, so press B again for the second wire.";
+                ? "On keyboard, press Space. Select Wires > Jumper Wire > Spawn. You will have 2 wires in total."
+                : "On keyboard, press Space. Select Wires > Jumper Wire > Spawn twice - the shop closes after each Spawn.";
         }
 
-        string summary = MissingSummary(c);
-        if (!string.IsNullOrEmpty(summary)) detail += " Still needed: " + summary + ".";
         return Msg(0, instruction, detail);
     }
 
@@ -412,13 +424,47 @@ public sealed class GuidedInstructionEngine
         ComponentEntrySO selected = shop != null ? shop.SelectedComponent : null;
         int desiredStep = c.HasAllParts ? 1 : 0;
 
+        if (c.HasAllParts)
+        {
+            GuidedInstruction close = Msg(desiredStep,
+                "We already have every part we need. Press B to close the shop and return to the breadboard.",
+                "No more purchases are needed for this experiment. On keyboard, press Space.");
+            close.ShopTarget = GuidedShopTarget.Close;
+            return close;
+        }
+
+        ComponentCategory neededCategory = NextCategoryEnum(c);
+        string neededComponent = NextComponentName(c);
+
+        // 1) Category not chosen yet (or a different category is open).
+        if (shop == null || !shop.HasSelectedCategory || shop.SelectedCategory != neededCategory)
+        {
+            string category = neededCategory.ToString();
+            GuidedInstruction categoryStep = Msg(desiredStep,
+                "Select " + category + " on the left side of the shop.",
+                NeededCategoryReason(c));
+            categoryStep.ShopTarget = GuidedShopTarget.Category;
+            return categoryStep;
+        }
+
+        // 2) Category chosen, component not chosen yet.
         if (selected == null)
         {
-            if (c.HasAllParts)
-                return Msg(desiredStep, "Press B to close the shop and return to the breadboard.", "You already have the parts you need. On keyboard, press Space.");
+            GuidedInstruction componentStep = Msg(desiredStep,
+                "Select " + neededComponent + " from the component list.",
+                NeededComponentReason(c));
+            componentStep.ShopTarget = GuidedShopTarget.Component;
+            return componentStep;
+        }
 
-            return Msg(desiredStep, "Select " + NextCategory(c) + " on the left, then select " + NextComponentName(c) + ".",
-                "Still needed: " + MissingSummary(c) + ".");
+        // 3) A different component in the same category was selected (e.g. Capacitor).
+        if (!IsNeededComponent(selected, c))
+        {
+            GuidedInstruction fixComponent = Msg(desiredStep,
+                "That component is not needed. Select " + neededComponent + " instead.",
+                NeededComponentReason(c));
+            fixComponent.ShopTarget = GuidedShopTarget.Component;
+            return fixComponent;
         }
 
         string label = SelectedValueLabel(shop, selected, out float value);
@@ -429,58 +475,134 @@ public sealed class GuidedInstructionEngine
         bool isResistor = prefab != null && prefab.GetComponent<ResisterComponent>() != null;
         bool isLed = prefab != null && prefab.GetComponent<LEDComponent>() != null;
         bool isWire = prefab != null && prefab.GetComponent<JumperWireComponent>() != null;
-        bool isCapacitor = prefab != null && prefab.GetComponent<CapacitorComponent>() != null;
 
         if (isBattery)
         {
-            if (selected.HasValues && !valueValid)
-                return Msg(desiredStep, "Select 5v in the value list, then select Spawn.", "5 V is the safest choice for this LED. On keyboard, press Space to open the shop.");
-            if (Mathf.Abs(value - PreferredBatteryVoltage) > 0.1f && !HasBatteryAtVoltage(c, PreferredBatteryVoltage))
-                return Msg(desiredStep, "Select 5v in the value list, then select Spawn.", "This battery is " + label + ". 5 V is the safest choice for this experiment.");
-            if (HasBatteryAtVoltage(c, PreferredBatteryVoltage))
-                return Msg(desiredStep, "Press B to close the shop.", "You already have a 5 V battery. On keyboard, press Space.");
-            return Msg(desiredStep, "Select Spawn to add the 5V battery.", "The shop closes automatically after you select Spawn. Then place the battery on the breadboard.");
+            int preferredIndex = FindValueIndex(selected, PreferredBatteryVoltage, 0.1f);
+            if (!valueValid || Mathf.Abs(value - PreferredBatteryVoltage) > 0.1f)
+            {
+                bool pickedWrong = valueValid;
+                GuidedInstruction valueStep = Msg(desiredStep,
+                    pickedWrong ? "Change the value to 5v." : "Select 5v from the value list.",
+                    pickedWrong
+                        ? "This battery is " + label + " - far too strong for this LED and it would burn it out. 5v is the safe choice."
+                        : "We need the 5v battery. It keeps the current in a safe range for the LED.");
+                valueStep.ShopTarget = GuidedShopTarget.Value;
+                valueStep.ShopTargetValueIndex = preferredIndex;
+                return valueStep;
+            }
+
+            GuidedInstruction spawnBattery = Msg(desiredStep,
+                "Select Spawn to add the 5V battery.",
+                "The shop closes after Spawn. Then pick up the battery and bring it to the breadboard.");
+            spawnBattery.ShopTarget = GuidedShopTarget.Spawn;
+            return spawnBattery;
         }
 
         if (isResistor)
         {
-            if (selected.HasValues && !valueValid)
-                return Msg(desiredStep, "Select 330Ω in the value list, then select Spawn.", "330 Ω keeps the LED current safe.");
-            if (Mathf.Abs(value - PreferredResistance) > 0.5f && !HasResistorAtValue(c, PreferredResistance))
-                return Msg(desiredStep, "Select 330Ω in the value list, then select Spawn.", "This resistor is " + label + ". 330 Ω is recommended for a safe LED current.");
-            if (HasResistorAtValue(c, PreferredResistance))
-                return Msg(desiredStep, "Press B to close the shop.", "You already have a 330 Ω resistor. On keyboard, press Space.");
-            return Msg(desiredStep, "Select Spawn to add the 330Ω resistor.", "The shop closes automatically after you select Spawn. Then place the resistor on the breadboard.");
+            int preferredIndex = FindValueIndex(selected, PreferredResistance, 0.5f);
+            if (!valueValid || Mathf.Abs(value - PreferredResistance) > 0.5f)
+            {
+                bool pickedWrong = valueValid;
+                string why = pickedWrong
+                    ? (value < PreferredResistance
+                        ? "This resistor is " + label + " - too small, so too much current flows and the LED can burn out. 330 \u03a9 is the safe value."
+                        : "This resistor is " + label + " - too high, so the LED will be dim or stay off. 330 \u03a9 is the safe value.")
+                    : "We need 330 \u03a9 to keep the LED current around 9 mA, safely below its limit.";
+                GuidedInstruction valueStep = Msg(desiredStep,
+                    pickedWrong ? "Change the value to 330\u03a9." : "Select 330\u03a9 from the value list.",
+                    why);
+                valueStep.ShopTarget = GuidedShopTarget.Value;
+                valueStep.ShopTargetValueIndex = preferredIndex;
+                return valueStep;
+            }
+
+            GuidedInstruction spawnResistor = Msg(desiredStep,
+                "Select Spawn to add the 330\u03a9 resistor.",
+                "The shop closes after Spawn. Then place the resistor on the breadboard next to the LED.");
+            spawnResistor.ShopTarget = GuidedShopTarget.Spawn;
+            return spawnResistor;
         }
 
         if (isLed)
         {
-            if (selected.HasValues && !valueValid)
-                return Msg(desiredStep, "Select any LED value in the value list, then select Spawn.", "Any LED colour works for this experiment. On keyboard, press Space to open the shop.");
-            if (c.Led != null)
-                return Msg(desiredStep, "Press B to close the shop.", "You already have an LED. On keyboard, press Space.");
-            return Msg(desiredStep, c.AnyBlownLed ? "Select Spawn to add a replacement LED." : "Select Spawn to add the LED.", "Any LED colour works. The shop closes automatically after you select Spawn.");
+            if (!valueValid)
+            {
+                GuidedInstruction pickAny = Msg(desiredStep,
+                    "Choose any LED value from the value list.",
+                    "Any LED colour works safely with the 330 \u03a9 resistor. Pick one value, then select Spawn.");
+                pickAny.ShopTarget = GuidedShopTarget.Value;
+                pickAny.ShopTargetValueIndex = -2; // outline every value button
+                return pickAny;
+            }
+
+            GuidedInstruction spawnLed = Msg(desiredStep,
+                "Select Spawn to add the LED.",
+                "The shop closes after Spawn. Then place the LED on the breadboard.");
+            spawnLed.ShopTarget = GuidedShopTarget.Spawn;
+            return spawnLed;
         }
 
         if (isWire)
         {
-            if (c.Wires.Length >= 2)
-                return Msg(desiredStep, "Press B to close the shop and return to the breadboard.", "You already have 2 jumper wires. On keyboard, press Space.");
-            string detail = c.Wires.Length == 1 ? "You have 1 of 2. Select Spawn once more." : "You need 2 jumper wires in total. Select Spawn twice.";
-            return Msg(desiredStep, "Select Spawn to add a jumper wire.", detail);
+            GuidedInstruction spawnWire = Msg(desiredStep,
+                "Select Spawn to add the jumper wire.",
+                c.Wires.Length == 1
+                    ? "You have 1 of 2 wires. The shop closes after Spawn - press B again for the second wire."
+                    : "You need 2 jumper wires. The shop closes after Spawn, so press B again for the second wire.");
+            spawnWire.ShopTarget = GuidedShopTarget.Spawn;
+            return spawnWire;
         }
 
-        if (isCapacitor)
+        GuidedInstruction closeShop = Msg(desiredStep,
+            "Select " + neededComponent + " instead.",
+            NeededComponentReason(c));
+        closeShop.ShopTarget = GuidedShopTarget.Component;
+        return closeShop;
+    }
+
+    private static bool IsNeededComponent(ComponentEntrySO selected, Context c)
+    {
+        if (selected == null || selected.prefab == null) return false;
+        GameObject prefab = selected.prefab;
+
+        if (c.NeedsBattery) return prefab.GetComponent<BatteryComponent>() != null;
+        if (c.NeedsResistor) return prefab.GetComponent<ResisterComponent>() != null;
+        if (c.NeedsLed) return prefab.GetComponent<LEDComponent>() != null;
+        return prefab.GetComponent<JumperWireComponent>() != null;
+    }
+
+    private static string NeededCategoryReason(Context c)
+    {
+        if (c.NeedsBattery) return "We need a 5v battery to power the circuit. Select Power, then Battery.";
+        if (c.NeedsResistor) return "Now we need a 330 \u03a9 resistor to protect the LED. Select Passive, then Resistor.";
+        if (c.NeedsLed) return "Next we need an LED. Select Active, then LED.";
+        int missingWires = 2 - c.Wires.Length;
+        return missingWires == 1
+            ? "We still need 1 more jumper wire. Select Wires, then Jumper Wire."
+            : "Finally we need 2 jumper wires. Select Wires, then Jumper Wire.";
+    }
+
+    private static string NeededComponentReason(Context c)
+    {
+        if (c.NeedsBattery) return "Battery is the only component we need from Power. The 5v value is the safe choice.";
+        if (c.NeedsResistor) return "Resistor is the component that protects the LED. Capacitors are not needed here.";
+        if (c.NeedsLed) return "LED is the component we need from Active. Any colour works.";
+        int missingWires = 2 - c.Wires.Length;
+        return missingWires == 1
+            ? "Jumper Wire is the only component here. Spawn one more to reach 2 wires."
+            : "Jumper Wire is the only component here. Spawn it once, then press B again for the second wire.";
+    }
+
+    private static int FindValueIndex(ComponentEntrySO entry, float target, float tolerance)
+    {
+        if (entry == null || entry.values == null) return -1;
+        for (int i = 0; i < entry.values.Count; i++)
         {
-            string detail = c.HasAllParts
-                ? "Press B to close the shop and return to the breadboard. On keyboard, press Space."
-                : "A capacitor is not needed for this experiment. Press B to close the shop and get " + NextPartName(c) + " instead.";
-            return Msg(desiredStep, c.HasAllParts ? "Press B to close the shop." : "Close the shop and get " + NextPartName(c) + ".", detail);
+            if (Mathf.Abs(entry.values[i] - target) <= tolerance) return i;
         }
-
-        return Msg(desiredStep, "Press B to close the shop.", c.HasAllParts
-            ? "This part is not needed. Return to the breadboard. On keyboard, press Space."
-            : "This part is not needed. Close the shop and get " + NextPartName(c) + " instead.");
+        return -1;
     }
 
     private static bool SelectedValueValid(ShopUI shop, ComponentEntrySO selected)
@@ -527,12 +649,12 @@ public sealed class GuidedInstructionEngine
         return "the missing part";
     }
 
-    private static string NextCategory(Context c)
+    private static ComponentCategory NextCategoryEnum(Context c)
     {
-        if (c.NeedsBattery) return "Power";
-        if (c.NeedsResistor) return "Passive";
-        if (c.NeedsLed) return "Active";
-        return "Wires";
+        if (c.NeedsBattery) return ComponentCategory.Power;
+        if (c.NeedsResistor) return ComponentCategory.Passive;
+        if (c.NeedsLed) return ComponentCategory.Active;
+        return ComponentCategory.Wires;
     }
 
     private static string NextComponentName(Context c)
@@ -958,7 +1080,7 @@ public sealed class GuidedInstructionEngine
     {
         if (!c.Battery.isPowerOn)
         {
-            return Msg(4, "Switch the battery on.",
+            return Msg(4, "Wiring looks good. Switch the battery on.",
                 "Flip the battery switch once. The LED should glow safely.");
         }
 

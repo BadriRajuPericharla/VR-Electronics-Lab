@@ -12,9 +12,29 @@ using UnityEngine.UI;
 /// </summary>
 public static partial class OpenLabSceneBuilder
 {
-    private const float GuideCanvasW = 880f;
-    private const float GuideCanvasH = 400f;
-    private const float GuideScale = 0.00185f;
+    private const float GuideCanvasW = 660f;
+    private const float GuideCanvasH = 300f;
+    private const float GuideScale = 0.00112f;
+
+    // TASK / ASSISTANT PANEL PLACEMENT (customisation):
+    // The single task/assistant panel follows the player with UIFollowPlayer.
+    //   distance       - how far in front of the player's eyes (metres)
+    //   lateralOffset  - to the player's right (0 = centred, negative = left)
+    //   verticalOffset - below the eye line (negative = lower)
+    // The defaults sit just below the shop panel so it never covers shop buttons.
+    private const float TaskDistance = 1.50f;
+    private const float TaskLateral = 0f;
+    private const float TaskVertical = -0.80f;
+
+    // WARNING POPUP PLACEMENT (customisation): pops up in front of the player.
+    //   distance       - how far in front of the player's eyes (metres).
+    //                    Kept closer than the shop (1.0 m) so the warning sits in
+    //                    front of it when the shop is open.
+    //   lateralOffset  - to the player's right (negative = left)
+    //   verticalOffset - down from eye line (negative = lower)
+    private const float WarningDistance = 0.90f;
+    private const float WarningLateral = 0f;
+    private const float WarningVertical = 0f;
 
     // ------------------------------------------------------------------ Level01
 
@@ -43,9 +63,14 @@ public static partial class OpenLabSceneBuilder
             RemoveRootIfExists(scene, "Guided Controller");
             RemoveRootIfExists(scene, "Guided Learning Canvas Anchor");
             RemoveRootIfExists(scene, "Guided Completion Canvas Anchor");
+            RemoveRootIfExists(scene, "Guided Warning Canvas Anchor");
+            RemoveRootIfExists(scene, "Guided Assistant Canvas Anchor");
+            RemoveRootIfExists(scene, "Guided Start Canvas Anchor");
             foreach (GameObject root in scene.GetRootGameObjects())
             {
-                if (root.name == "Guided Learning Canvas" || root.name == "Guided Completion Canvas")
+                if (root.name == "Guided Learning Canvas" || root.name == "Guided Completion Canvas" ||
+                    root.name == "Guided Assistant Canvas" || root.name == "Guided Warning Canvas" ||
+                    root.name == "Guided Start Canvas")
                     Object.DestroyImmediate(root);
             }
 
@@ -81,36 +106,19 @@ public static partial class OpenLabSceneBuilder
                 if (solver != null) SetProp(solver, "suppressLedBurnout", true);
             }
 
-            // ---- Main instruction panel: fixed in the world beside the breadboard ----
-            Bounds board = new Bounds(new Vector3(-1.37f, 1.66f, -0.18f), new Vector3(0.84f, 0.19f, 3.79f));
-            Transform mainBoard = FindSceneTransformByName(scene, "Main_Board");
-            if (mainBoard != null)
-            {
-                Renderer boardRenderer = mainBoard.GetComponent<Renderer>();
-                if (boardRenderer != null) board = boardRenderer.bounds;
-            }
-
+            // ---- Task / Assistant panel: single follow HUD for the whole experiment ----
             Vector3 eye = cam.transform.position;
             Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
             if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
 
-            // Raised over the right-hand side of the breadboard, clear of the work
-            // surface and of the shop panel that opens on the left/centre in front of
-            // the player. WorldBillboard turns it toward the player as they move around
-            // the bench, but its world position never changes.
-            Vector3 panelPos = board.center + new Vector3(-0.78f, 1.00f, -0.54f);
-            Vector3 awayFromEye = panelPos - eye;
-            awayFromEye.y = 0f;
-            if (awayFromEye.sqrMagnitude < 0.0001f) awayFromEye = fwd;
-            Quaternion panelRot = Quaternion.LookRotation(awayFromEye.normalized, Vector3.up);
+            Vector3 panelPos = eye + fwd * TaskDistance + Vector3.up * TaskVertical;
+            Quaternion panelRot = Quaternion.LookRotation(fwd, Vector3.up);
 
             Canvas canvas = AddWorldCanvas(scene, "Guided Learning Canvas", cam, GuideCanvasW, GuideCanvasH, GuideScale, panelPos, panelRot, 12);
             GameObject panelAnchor = canvas.transform.parent.gameObject;
-            WorldBillboard billboard = panelAnchor.GetComponent<WorldBillboard>();
-            if (billboard == null) billboard = panelAnchor.AddComponent<WorldBillboard>();
-            SetRef(billboard, "playerHead", cam.transform);
+            AddUiFollow(canvas, cam, TaskDistance, TaskLateral, TaskVertical);
 
-            // Smooth show/hide for the whole task panel.
+            // Smooth show/hide for the whole task / assistant panel.
             UIPanelTransition mainTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
             SetProp(mainTransition, "deactivateOnHide", true);
 
@@ -118,70 +126,71 @@ public static partial class OpenLabSceneBuilder
             Color panelLine = new Color(0.24f, 0.28f, 0.33f, 1f);
 
             // Plain flat panel shell, matching the Main Menu / Level Select / shop style.
-            NewImage("Guided Panel", cr, 16f, -16f, 848f, 368f, "flat_panel", Color.white, true, false);
+            NewImage("Guided Panel", cr, 16f, -16f, 628f, 268f, "flat_panel", Color.white, true, false);
+            NewImage("Assistant Accent", cr, 16f, -16f, 6f, 268f, "solid", new Color(0.52f, 0.87f, 1f, 1f), false, false);
 
             // Header.
-            NewText("Overline", cr, 40f, -28f, 480f, 18f, "EXPERIMENT 01", 14f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-            TextMeshProUGUI stepProgressLabel = NewText("Step Progress", cr, 520f, -28f, 320f, 18f, "STEP 1 OF 5", 13f, ColCyan, TextAlignmentOptions.TopRight, FontStyles.Bold, false, 0f, 1.2f);
-            NewText("Title", cr, 40f, -44f, 800f, 38f, "Light the LED safely", 26f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
-            AddDivider(cr, 40f, -86f, 800f, 1.5f, panelLine);
+            NewText("Overline", cr, 38f, -26f, 280f, 16f, "LAB ASSISTANT", 12f, ColCyan, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+            TextMeshProUGUI stepProgressLabel = NewText("Step Progress", cr, 350f, -26f, 274f, 16f, "STEP 1 OF 5", 12f, ColCyan, TextAlignmentOptions.TopRight, FontStyles.Bold, false, 0f, 1.2f);
+            NewText("Title", cr, 38f, -42f, 586f, 24f, "Experiment 01  -  Light the LED safely", 17f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+            AddDivider(cr, 38f, -68f, 586f, 1.5f, panelLine);
 
-            // ---- Instructions view: compact, current task only ----
+            // ---- Instructions view: assistant task + detail (typewriter) ----
             RectTransform instructionsViewRt = NewRect("Instructions View", cr, 0f, 0f, GuideCanvasW, GuideCanvasH);
             RectTransform instructionsContentRt = NewRect("Instructions Content", instructionsViewRt, 0f, 0f, GuideCanvasW, GuideCanvasH);
 
-            NewText("Current Task Label", instructionsContentRt, 40f, -100f, 420f, 18f, "CURRENT TASK", 13f, ColCyan, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-            TextMeshProUGUI taskInstructionLabel = NewText("Task Instruction", instructionsContentRt, 40f, -118f, 800f, 130f,
-                "", 23f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, true, 1f);
-            // The task text reveals with a typewriter; no separate detail line.
+            TextMeshProUGUI taskInstructionLabel = NewText("Task Instruction", instructionsContentRt, 38f, -77f, 586f, 66f,
+                "", 20f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, true, 1f);
             TypewriterEffect taskTypewriter = taskInstructionLabel.gameObject.AddComponent<TypewriterEffect>();
-            SetProp(taskTypewriter, "charactersPerSecond", 45f);
+            SetProp(taskTypewriter, "charactersPerSecond", 55f);
+
+            TextMeshProUGUI taskDetailLabel = NewText("Task Detail", instructionsContentRt, 38f, -145f, 586f, 76f,
+                "", 15.5f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+            TypewriterEffect taskDetailTypewriter = taskDetailLabel.gameObject.AddComponent<TypewriterEffect>();
+            SetProp(taskDetailTypewriter, "charactersPerSecond", 85f);
 
             // Sibling of the task content, not a child, so hiding the task leaves this note visible.
-            TextMeshProUGUI hiddenNote = NewText("Instructions Hidden Note", instructionsViewRt, 40f, -118f, 800f, 110f,
-                "Instructions hidden.\nPress the button below to show them again.", 21f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Italic, true, 4f);
+            TextMeshProUGUI hiddenNote = NewText("Instructions Hidden Note", instructionsViewRt, 38f, -80f, 586f, 110f,
+                "Instructions hidden.\nPress the button below to show them again.", 19f, ColMuted, TextAlignmentOptions.TopLeft, FontStyles.Italic, true, 4f);
             hiddenNote.gameObject.SetActive(false);
-
-            // ---- Warning view (reversed LED = medium, over-current = high) ----
-            RectTransform warningViewRt = NewRect("Warning View", cr, 0f, 0f, GuideCanvasW, GuideCanvasH);
-
-            TextMeshProUGUI warningSeverityLabel = NewText("Severity", warningViewRt, 40f, -100f, 500f, 18f, "MEDIUM RISK", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-            TextMeshProUGUI warningTitleLabel = NewText("Warning Title", warningViewRt, 40f, -118f, 800f, 40f, "LED is reversed", 25f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
-            TextMeshProUGUI warningBodyLabel = NewText("Warning Body", warningViewRt, 40f, -158f, 800f, 54f, "", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
-
-            Button troubleshootButton = NewButton("Troubleshoot Button", warningViewRt, 40f, -218f, 220f, 44f, "flat_button", Color.white);
-            TextMeshProUGUI troubleshootLabel = NewText("Label", troubleshootButton.transform, 0f, 0f, 220f, 44f, "Troubleshoot", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
-            StretchCenter(troubleshootLabel, 44f);
-
-            Button runAnywayButton = NewButton("Run Anyway Button", warningViewRt, 620f, -218f, 220f, 44f, "flat_button", Color.white);
-            TextMeshProUGUI runAnywayLabel = NewText("Label", runAnywayButton.transform, 0f, 0f, 220f, 44f, "Run Anyway", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
-            StretchCenter(runAnywayLabel, 44f);
-
-            Image hintsCard = NewImage("Warning Hints", warningViewRt, 40f, -272f, 800f, 86f, "flat_tile", Color.white, true, false);
-            TextMeshProUGUI warningHintsLabel = NewText("Hints Text", hintsCard.transform, 16f, -8f, 768f, 70f, "", 15f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 1.5f);
-            hintsCard.gameObject.SetActive(false);
-            warningViewRt.gameObject.SetActive(false);
 
             // ---- Outcome view (after Run Anyway) ----
             RectTransform outcomeViewRt = NewRect("Outcome View", cr, 0f, 0f, GuideCanvasW, GuideCanvasH);
 
-            TextMeshProUGUI outcomeOverlineLabel = NewText("Outcome Overline", outcomeViewRt, 40f, -100f, 500f, 18f, "OUTCOME", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-            TextMeshProUGUI outcomeTitleLabel = NewText("Outcome Title", outcomeViewRt, 40f, -118f, 800f, 40f, "LED stayed off", 25f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
-            TextMeshProUGUI outcomeBodyLabel = NewText("Outcome Body", outcomeViewRt, 40f, -164f, 800f, 140f, "", 18f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+            TextMeshProUGUI outcomeOverlineLabel = NewText("Outcome Overline", outcomeViewRt, 38f, -78f, 300f, 18f, "OUTCOME", 12f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+            TextMeshProUGUI outcomeTitleLabel = NewText("Outcome Title", outcomeViewRt, 38f, -96f, 586f, 34f, "LED stayed off", 22f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+            TextMeshProUGUI outcomeBodyLabel = NewText("Outcome Body", outcomeViewRt, 38f, -134f, 586f, 76f, "", 16f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
             outcomeViewRt.gameObject.SetActive(false);
 
             // ---- Footer ----
-            AddDivider(cr, 40f, -292f, 800f, 1.5f, panelLine);
+            AddDivider(cr, 38f, -222f, 586f, 1.5f, panelLine);
 
-            Button toggleButton = NewButton("Toggle Instructions Button", cr, 40f, -312f, 320f, 44f, "flat_button", Color.white);
-            TextMeshProUGUI toggleLabel = NewText("Toggle Label", toggleButton.transform, 0f, 0f, 320f, 44f, "Instructions: On", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
-            StretchCenter(toggleLabel, 44f);
+            Button toggleButton = NewButton("Toggle Instructions Button", cr, 38f, -234f, 238f, 36f, "flat_button", Color.white);
+            TextMeshProUGUI toggleLabel = NewText("Toggle Label", toggleButton.transform, 0f, 0f, 238f, 36f, "Instructions: On", 15f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+            StretchCenter(toggleLabel, 36f);
 
-            Button backButton = NewButton("Back To Experiments Button", cr, 568f, -312f, 272f, 44f, "flat_button", Color.white);
-            TextMeshProUGUI backLabel = NewText("Back Label", backButton.transform, 0f, 0f, 272f, 44f, "Back to Experiments", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
-            StretchCenter(backLabel, 44f);
+            Button backButton = NewButton("Back To Experiments Button", cr, 386f, -234f, 238f, 36f, "flat_button", Color.white);
+            TextMeshProUGUI backLabel = NewText("Back Label", backButton.transform, 0f, 0f, 238f, 36f, "Back to Experiments", 15f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+            StretchCenter(backLabel, 36f);
 
-            // ---- Panels that follow the player: Start first, Assistant always, Completion on success ----
+            // ---- Separate warning popup: follows the player, shown on electrical risk ----
+            UIFollowPlayer warningFollow;
+            UIPanelTransition warningTransition;
+            TextMeshProUGUI warningSeverityLabel;
+            TextMeshProUGUI warningTitleLabel;
+            TextMeshProUGUI warningBodyLabel;
+            TriangleGraphic warningTriangle;
+            Image warningAccent;
+            Button troubleshootButton;
+            TextMeshProUGUI troubleshootLabel;
+            Button runAnywayButton;
+            GameObject warningAnchor = BuildGuidedWarningPanel(scene, cam,
+                out warningFollow, out warningTransition,
+                out warningSeverityLabel, out warningTitleLabel, out warningBodyLabel,
+                out warningTriangle, out warningAccent,
+                out troubleshootButton, out troubleshootLabel, out runAnywayButton);
+
+            // ---- Panels that follow the player: Start first, Completion on success ----
             UIFollowPlayer startFollow;
             Button startButton;
             Button skipButton;
@@ -200,14 +209,8 @@ public static partial class OpenLabSceneBuilder
             GameObject completionAnchor = BuildGuidedCompletionPanel(scene, cam,
                 out completionFollow, out doItAgainButton, out nextButton, out menuButton, out comingSoonLabel);
 
-            TextMeshProUGUI assistantTextLabel;
-            TypewriterEffect assistantTypewriter;
-            UIPanelTransition assistantTransition;
-            GameObject assistantAnchor = BuildGuidedAssistantPanel(scene, cam,
-                out assistantTextLabel, out assistantTypewriter, out assistantTransition);
-
-            // The experiment begins on the Start panel. The world panel beside the board
-            // stays hidden until Start is pressed.
+            // The experiment begins on the Start panel. The task/assistant panel and
+            // the warning popup stay hidden until Start is pressed.
             panelAnchor.SetActive(false);
 
             // ---- Controller ----
@@ -225,7 +228,10 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "startTransition", startTransition);
             SetRef(logic, "hubShortcut", FindSceneComponent<HubShortcutController>(scene));
             SetRef(logic, "shopInputHandler", FindSceneComponent<ShopInputHandler>(scene));
+            SetRef(logic, "shopUI", FindSceneComponent<ShopUI>(scene));
 
+            SetRef(logic, "mainPanelRoot", panelAnchor);
+            SetRef(logic, "mainTransition", mainTransition);
             SetRef(logic, "instructionsView", instructionsViewRt.gameObject);
             SetRef(logic, "instructionsContent", instructionsContentRt.gameObject);
             SetRef(logic, "instructionsHiddenNote", hiddenNote.gameObject);
@@ -233,44 +239,34 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "toggleInstructionsLabel", toggleLabel);
             SetRef(logic, "taskInstructionLabel", taskInstructionLabel);
             SetRef(logic, "taskTypewriter", taskTypewriter);
+            SetRef(logic, "taskDetailLabel", taskDetailLabel);
+            SetRef(logic, "taskDetailTypewriter", taskDetailTypewriter);
             SetRef(logic, "stepProgressLabel", stepProgressLabel);
             SetRef(logic, "backToGalleryButton", backButton);
 
-            SetRef(logic, "warningView", warningViewRt.gameObject);
+            SetRef(logic, "warningPanelRoot", warningAnchor);
+            SetRef(logic, "warningFollow", warningFollow);
+            SetRef(logic, "warningTransition", warningTransition);
             SetRef(logic, "warningSeverityLabel", warningSeverityLabel);
             SetRef(logic, "warningTitleLabel", warningTitleLabel);
             SetRef(logic, "warningBodyLabel", warningBodyLabel);
+            SetRef(logic, "warningTriangle", warningTriangle);
+            SetRef(logic, "warningAccent", warningAccent);
             SetRef(logic, "troubleshootButton", troubleshootButton);
             SetRef(logic, "troubleshootLabel", troubleshootLabel);
             SetRef(logic, "runAnywayButton", runAnywayButton);
-            SetRef(logic, "warningHintsPanel", hintsCard.gameObject);
-            SetRef(logic, "warningHintsLabel", warningHintsLabel);
 
             SetRef(logic, "outcomeView", outcomeViewRt.gameObject);
             SetRef(logic, "outcomeOverlineLabel", outcomeOverlineLabel);
             SetRef(logic, "outcomeTitleLabel", outcomeTitleLabel);
             SetRef(logic, "outcomeBodyLabel", outcomeBodyLabel);
 
-            SetRef(logic, "assistantPanelRoot", assistantAnchor);
-            SetRef(logic, "assistantTextLabel", assistantTextLabel);
-            SetRef(logic, "assistantTypewriter", assistantTypewriter);
-            SetRef(logic, "assistantTransition", assistantTransition);
-            SetProp(logic, "assistantPositiveSeconds", 4f);
-
-            SetRef(logic, "mainPanelRoot", panelAnchor);
-            SetRef(logic, "mainTransition", mainTransition);
             SetRef(logic, "completionPanelRoot", completionAnchor);
             SetRef(logic, "completionFollow", completionFollow);
             SetRef(logic, "doItAgainButton", doItAgainButton);
             SetRef(logic, "nextExperimentButton", nextButton);
             SetRef(logic, "menuButton", menuButton);
             SetRef(logic, "comingSoonLabel", comingSoonLabel);
-            SetProp(logic, "statusCheckInterval", 0.2f);
-
-            SetRef(logic, "uiAudio", audio);
-            SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
-            SetRef(logic, "completeClip", LoadClip(SoundsDir + "/UI_LevelComplete.wav"));
-            SetRef(logic, "lockedClip", LoadClip(SoundsDir + "/UI_Locked.wav"));
             SetProp(logic, "statusCheckInterval", 0.2f);
 
             SetRef(logic, "uiAudio", audio);
@@ -379,46 +375,59 @@ public static partial class OpenLabSceneBuilder
         return anchor;
     }
 
-    // ------------------------------------------------------------------ assistant panel
+    // ------------------------------------------------------------------ warning popup
 
-    // ASSISTANT PANEL PLACEMENT (customisation):
-    // The assistant canvas follows the player with these offsets, set on its
-    // UIFollowPlayer component at build time. Change them here (or on the
-    // "Guided Assistant Canvas Anchor" object in the Level01 scene) to move it:
-    //   distance      - how far in front of the player's eyes (metres)
-    //   lateralOffset - to the player's right; negative moves it to the left
-    //   verticalOffset - down from the player's eye line (negative = lower)
-    private const float AssistantDistance = 1.35f;
-    private const float AssistantLateral = 0.52f;
-    private const float AssistantVertical = -0.32f;
-
-    private static GameObject BuildGuidedAssistantPanel(Scene scene, Camera cam,
-        out TextMeshProUGUI assistantTextLabel, out TypewriterEffect assistantTypewriter,
-        out UIPanelTransition assistantTransition)
+    // The warning canvas follows the player with the Warning* offsets above, set on its
+    // UIFollowPlayer component at build time. Change them there (or on the
+    // "Guided Warning Canvas Anchor" object in the Level01 scene) to move it.
+    private static GameObject BuildGuidedWarningPanel(Scene scene, Camera cam,
+        out UIFollowPlayer follow, out UIPanelTransition transition,
+        out TextMeshProUGUI severityLabel, out TextMeshProUGUI titleLabel, out TextMeshProUGUI bodyLabel,
+        out TriangleGraphic triangle, out Image accent,
+        out Button troubleshootButton, out TextMeshProUGUI troubleshootLabel, out Button runAnywayButton)
     {
         Vector3 eye = cam.transform.position;
         Vector3 fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
         if (fwd.sqrMagnitude < 0.0001f) fwd = Vector3.forward;
-        Vector3 pos = eye + fwd * AssistantDistance;
+        Vector3 pos = eye + fwd * WarningDistance;
         Quaternion rot = Quaternion.LookRotation(fwd, Vector3.up);
 
-        Canvas canvas = AddWorldCanvas(scene, "Guided Assistant Canvas", cam, 430f, 190f, 0.0012f, pos, rot, 14);
-        AddUiFollow(canvas, cam, AssistantDistance, AssistantLateral, AssistantVertical);
+        const float w = 660f;
+        const float h = 300f;
+        Canvas canvas = AddWorldCanvas(scene, "Guided Warning Canvas", cam, w, h, GuideScale, pos, rot, 22);
+        AddUiFollow(canvas, cam, WarningDistance, WarningLateral, WarningVertical);
         GameObject anchor = canvas.transform.parent.gameObject;
+        follow = anchor.GetComponent<UIFollowPlayer>();
+        if (follow == null) follow = anchor.AddComponent<UIFollowPlayer>();
+
+        transition = canvas.gameObject.AddComponent<UIPanelTransition>();
+        SetProp(transition, "deactivateOnHide", true);
 
         Transform cr = canvas.transform;
-        NewImage("Assistant Panel", cr, 10f, -10f, 410f, 170f, "flat_panel", Color.white, true, false);
+        Color panelLine = new Color(0.24f, 0.28f, 0.33f, 1f);
 
-        Image accent = NewImage("Accent", cr, 10f, -10f, 6f, 170f, "solid", new Color(0.52f, 0.87f, 1f, 1f), false, false);
-        NewText("Assistant Header", cr, 34f, -22f, 360f, 16f, "LAB ASSISTANT", 12f, ColCyan, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+        NewImage("Warning Panel", cr, 16f, -16f, 628f, 268f, "flat_panel", Color.white, true, false);
+        accent = NewImage("Risk Accent", cr, 16f, -16f, 6f, 268f, "solid", ColAmber, false, false);
 
-        assistantTextLabel = NewText("Assistant Text", cr, 34f, -44f, 366f, 122f,
-            "", 16f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
-        assistantTypewriter = assistantTextLabel.gameObject.AddComponent<TypewriterEffect>();
-        SetProp(assistantTypewriter, "charactersPerSecond", 70f);
+        // Colour-coded risk triangle drawn as a UI mesh graphic.
+        RectTransform triangleRt = NewRect("Warning Triangle", cr, 40f, -34f, 104f, 96f);
+        triangle = triangleRt.gameObject.AddComponent<TriangleGraphic>();
+        triangle.color = ColAmber;
+        triangle.raycastTarget = false;
 
-        assistantTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
-        SetProp(assistantTransition, "deactivateOnHide", false);
+        severityLabel = NewText("Severity", cr, 166f, -34f, 440f, 18f, "MEDIUM RISK", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+        titleLabel = NewText("Warning Title", cr, 166f, -54f, 440f, 36f, "LED is reversed", 24f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+        bodyLabel = NewText("Warning Body", cr, 166f, -96f, 440f, 88f, "", 17f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+
+        AddDivider(cr, 40f, -204f, 580f, 1.5f, panelLine);
+
+        troubleshootButton = NewButton("Troubleshoot Button", cr, 40f, -220f, 278f, 42f, "flat_button", Color.white);
+        troubleshootLabel = NewText("Label", troubleshootButton.transform, 0f, 0f, 278f, 42f, "Troubleshoot", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        StretchCenter(troubleshootLabel, 42f);
+
+        runAnywayButton = NewButton("Run Anyway Button", cr, 342f, -220f, 278f, 42f, "flat_button", new Color(0.62f, 0.66f, 0.72f, 1f));
+        TextMeshProUGUI runAnywayLabel = NewText("Label", runAnywayButton.transform, 0f, 0f, 278f, 42f, "Run Anyway", 17f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        StretchCenter(runAnywayLabel, 42f);
 
         anchor.SetActive(false);
         return anchor;

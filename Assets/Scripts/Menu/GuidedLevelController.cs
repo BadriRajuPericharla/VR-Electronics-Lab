@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,14 +9,14 @@ using UnityEngine.XR.Interaction.Toolkit;
 ///
 /// Panels:
 ///   Start panel      - follows the player, typewriter intro, Skip + Start buttons.
-///   Task panel       - fixed beside the breadboard; shows only the current task
-///                      with a typewriter reveal; footer keeps the Instructions
-///                      toggle and Back to Experiments buttons.
-///   Assistant panel   - small follow panel on the player's lower right that
-///                      speaks up when the player does something other than the
-///                      task (wrong part, extra part) and celebrates progress.
-///   Warning / Outcome - views inside the task panel with smooth crossfades.
-///   Completion panel  - fixed in front of the player once; Do It Again reloads
+///   Task / Assistant - one follow panel (bottom centre) that acts as the player's
+///                      lab assistant: live situation-aware text, typewriter reveal,
+///                      step progress, shop button outlines and guided shop order.
+///   Warning popup    - separate panel that pops up in front of the player with a
+///                      risk-coloured triangle; Troubleshoot shows fix steps in the
+///                      task/assistant panel, Run Anyway shows the outcome.
+///   Outcome view     - inside the task panel after Run Anyway.
+///   Completion panel - fixed in front of the player once; Do It Again reloads
 ///                      the experiment, Next Experiment (coming soon) and Menu.
 ///
 /// Before Start everything is gated: shop, menu shortcut, locomotion and the
@@ -32,10 +33,10 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private TypewriterEffect introTypewriter;
     [SerializeField] private UIPanelTransition startTransition;
     [SerializeField] private string introText =
-        "Welcome to Experiment 01. In this lab you will build a real circuit: a 5 V battery, a 330 \u2126 resistor, an LED and two jumper wires. " +
-        "Watch this panel for your current task. If you pick something the circuit does not need, your lab assistant will let you know.";
+        "Welcome to Experiment 01. I am your lab assistant. Together we will build a real circuit: a 5 V battery, a 330 \u2126 resistor, an LED and two jumper wires. " +
+        "Watch this panel and I will tell you exactly what to do next, including how to buy each part from the shop.";
 
-    [Header("Task Panel")]
+    [Header("Task / Assistant Panel")]
     [SerializeField] private GameObject mainPanelRoot;
     [SerializeField] private UIPanelTransition mainTransition;
     [SerializeField] private GameObject instructionsView;
@@ -45,35 +46,31 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI toggleInstructionsLabel;
     [SerializeField] private TextMeshProUGUI taskInstructionLabel;
     [SerializeField] private TypewriterEffect taskTypewriter;
+    [SerializeField] private TextMeshProUGUI taskDetailLabel;
+    [SerializeField] private TypewriterEffect taskDetailTypewriter;
     [SerializeField] private TextMeshProUGUI stepProgressLabel;
 
     [Header("Navigation")]
     [SerializeField] private Button backToGalleryButton;
 
-    [Header("Warning")]
-    [SerializeField] private GameObject warningView;
+    [Header("Warning Popup")]
+    [SerializeField] private GameObject warningPanelRoot;
+    [SerializeField] private UIFollowPlayer warningFollow;
+    [SerializeField] private UIPanelTransition warningTransition;
     [SerializeField] private TextMeshProUGUI warningSeverityLabel;
     [SerializeField] private TextMeshProUGUI warningTitleLabel;
     [SerializeField] private TextMeshProUGUI warningBodyLabel;
+    [SerializeField] private TriangleGraphic warningTriangle;
+    [SerializeField] private Image warningAccent;
     [SerializeField] private Button troubleshootButton;
     [SerializeField] private TextMeshProUGUI troubleshootLabel;
     [SerializeField] private Button runAnywayButton;
-    [SerializeField] private GameObject warningHintsPanel;
-    [SerializeField] private TextMeshProUGUI warningHintsLabel;
 
     [Header("Outcome")]
     [SerializeField] private GameObject outcomeView;
     [SerializeField] private TextMeshProUGUI outcomeOverlineLabel;
     [SerializeField] private TextMeshProUGUI outcomeTitleLabel;
     [SerializeField] private TextMeshProUGUI outcomeBodyLabel;
-
-    [Header("Assistant Panel")]
-    [Tooltip("Canvas of the assistant panel; kept active with alpha 0 when hidden.")]
-    [SerializeField] private GameObject assistantPanelRoot;
-    [SerializeField] private UIPanelTransition assistantTransition;
-    [SerializeField] private TextMeshProUGUI assistantTextLabel;
-    [SerializeField] private TypewriterEffect assistantTypewriter;
-    [SerializeField] private float assistantPositiveSeconds = 4f;
 
     [Header("Completion")]
     [SerializeField] private GameObject completionPanelRoot;
@@ -86,11 +83,13 @@ public class GuidedLevelController : MonoBehaviour
     [Header("Gating")]
     [SerializeField] private HubShortcutController hubShortcut;
     [SerializeField] private ShopInputHandler shopInputHandler;
+    [SerializeField] private ShopUI shopUI;
 
     [Header("Status")]
     [SerializeField] private float statusCheckInterval = 0.2f;
     [SerializeField] private Color mediumRiskColor = new Color(1f, 0.76f, 0.42f, 1f);
     [SerializeField] private Color highRiskColor = new Color(1f, 0.52f, 0.47f, 1f);
+    [SerializeField] private Color highlightColor = new Color(0.52f, 0.87f, 1f, 1f);
 
     [Header("Audio")]
     [SerializeField] private AudioSource uiAudio;
@@ -98,24 +97,27 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private AudioClip completeClip;
     [SerializeField] private AudioClip lockedClip;
 
-    private enum PanelView { Instructions, Warning, Outcome }
+    private enum PanelView { Instructions, Outcome }
     private enum WarningKind { None, Reversed, Overcurrent }
     private enum OutcomeKind { StayedOff, Blown }
 
     private readonly GuidedInstructionEngine _engine = new GuidedInstructionEngine();
     private CircuitSolver _solver;
+    private ShopUI _shopUiCache;
     private bool _started;
     private bool _instructionsVisible = true;
     private PanelView _currentView = (PanelView)(-1);
     private CanvasGroup _instructionsGroup;
-    private CanvasGroup _warningGroup;
     private CanvasGroup _outcomeGroup;
     private Coroutine _viewFade;
     private string _lastTaskText;
+    private string _lastDetailText;
+    private string _lastProgressText;
 
     private WarningKind _activeWarning = WarningKind.None;
+    private WarningKind _troubleshootingKind = WarningKind.None;
     private LEDComponent _warningLed;
-    private bool _hintsVisible;
+    private bool _warningPopupVisible;
 
     private bool _showingOutcome;
     private OutcomeKind _outcomeKind;
@@ -127,16 +129,18 @@ public class GuidedLevelController : MonoBehaviour
     private bool _completed;
     private bool _leaving;
     private float _timer;
+    private bool _evaluateRequested;
 
-    // Assistant state.
-    private string _assistantActiveText;
-    private bool _assistantIsPositive;
-    private float _assistantHideAt;
-    private string _lastPositiveText;
+    private struct HighlightEntry
+    {
+        public Button button;
+        public UIButtonHighlight highlight;
+    }
+
+    private readonly List<HighlightEntry> _highlights = new List<HighlightEntry>();
 
     // Gating state.
-    private readonly System.Collections.Generic.List<Behaviour> _gatedLocomotion =
-        new System.Collections.Generic.List<Behaviour>();
+    private readonly List<Behaviour> _gatedLocomotion = new List<Behaviour>();
 
     // ------------------------------------------------------------------ setup
 
@@ -145,8 +149,10 @@ public class GuidedLevelController : MonoBehaviour
         ResolveSolver();
         if (_solver != null) _solver.suppressLedBurnout = true;
 
+        _shopUiCache = shopUI != null ? shopUI : FindAnyObjectByType<ShopUI>();
+        if (_shopUiCache != null) _shopUiCache.StateChanged += OnShopStateChanged;
+
         if (instructionsView != null) _instructionsGroup = EnsureGroup(instructionsView);
-        if (warningView != null) _warningGroup = EnsureGroup(warningView);
         if (outcomeView != null) _outcomeGroup = EnsureGroup(outcomeView);
 
         if (startButton != null) startButton.onClick.AddListener(OnStartClicked);
@@ -160,7 +166,6 @@ public class GuidedLevelController : MonoBehaviour
         if (menuButton != null) menuButton.onClick.AddListener(OnMenuClicked);
 
         if (comingSoonLabel != null) comingSoonLabel.gameObject.SetActive(false);
-        if (warningHintsPanel != null) warningHintsPanel.SetActive(false);
 
         // Gated until Start: everything except the Start panel itself.
         CollectGatedLocomotion();
@@ -168,14 +173,13 @@ public class GuidedLevelController : MonoBehaviour
 
         if (mainPanelRoot != null) mainPanelRoot.SetActive(false);
         if (completionPanelRoot != null) completionPanelRoot.SetActive(false);
+        if (warningPanelRoot != null) warningPanelRoot.SetActive(false);
         if (startPanelRoot != null) startPanelRoot.SetActive(true);
         if (startFollow != null) startFollow.SnapToPlayer();
         if (startTransition != null) startTransition.ShowInstant();
 
-        ApplyHintsVisibility();
         ApplyInstructionsState();
         SetView(PanelView.Instructions, instant: true);
-        HideAssistant(instant: true);
     }
 
     private void Start()
@@ -188,6 +192,8 @@ public class GuidedLevelController : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (_shopUiCache != null) _shopUiCache.StateChanged -= OnShopStateChanged;
+
         if (startButton != null) startButton.onClick.RemoveListener(OnStartClicked);
         if (skipButton != null) skipButton.onClick.RemoveListener(OnSkipIntroClicked);
         if (toggleInstructionsButton != null) toggleInstructionsButton.onClick.RemoveListener(ToggleInstructions);
@@ -198,6 +204,7 @@ public class GuidedLevelController : MonoBehaviour
         if (nextExperimentButton != null) nextExperimentButton.onClick.RemoveListener(OnNextExperimentClicked);
         if (menuButton != null) menuButton.onClick.RemoveListener(OnMenuClicked);
 
+        ClearGuidedHighlights();
         if (_solver != null) _solver.suppressLedBurnout = false;
     }
 
@@ -287,19 +294,35 @@ public class GuidedLevelController : MonoBehaviour
         if (_completed || _leaving) return;
 
         _timer += Time.unscaledDeltaTime;
-        if (_timer >= Mathf.Max(0.05f, statusCheckInterval))
+        float interval = Mathf.Max(0.05f, statusCheckInterval);
+        if (_evaluateRequested || _timer >= interval)
         {
             _timer = 0f;
+            _evaluateRequested = false;
             Evaluate();
         }
+    }
 
-        UpdateAssistantAutoHide();
+    private void OnShopStateChanged()
+    {
+        if (_started && !_completed && !_leaving)
+            _evaluateRequested = true;
     }
 
     private CircuitSolver ResolveSolver()
     {
         if (_solver == null) _solver = FindAnyObjectByType<CircuitSolver>();
         return _solver;
+    }
+
+    private ShopUI ResolveShop()
+    {
+        if (_shopUiCache == null)
+        {
+            _shopUiCache = shopUI != null ? shopUI : FindAnyObjectByType<ShopUI>();
+            if (_shopUiCache != null) _shopUiCache.StateChanged += OnShopStateChanged;
+        }
+        return _shopUiCache;
     }
 
     private void PlayClick()
@@ -329,12 +352,10 @@ public class GuidedLevelController : MonoBehaviour
     {
         _activeWarning = WarningKind.None;
         _warningLed = null;
-        _hintsVisible = false;
-        ApplyHintsVisibility();
+        _troubleshootingKind = WarningKind.None;
 
         GuidedInstruction snapshot = _engine.Evaluate();
         ApplyInstruction(snapshot);
-        UpdateAssistant(snapshot);
 
         SetView(PanelView.Instructions);
         ApplyInstructionsState();
@@ -344,21 +365,161 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (snapshot == null) return;
 
-        if (taskInstructionLabel != null && taskInstructionLabel.text != snapshot.Instruction)
-        {
-            // Only the task, revealed with the typewriter.
-            _lastTaskText = snapshot.Instruction;
-            if (taskTypewriter != null) taskTypewriter.Play(snapshot.Instruction);
-            else taskInstructionLabel.text = snapshot.Instruction;
-        }
+        ApplyTaskText(snapshot.Instruction, snapshot.Detail);
 
         int stepCount = GuidedInstructionEngine.StepCount;
         int activeIndex = Mathf.Clamp(snapshot.StepIndex, 0, stepCount - 1);
-        if (stepProgressLabel != null)
+        UpdateProgress("STEP " + (activeIndex + 1) + " OF " + stepCount);
+
+        ApplyShopGuidance(snapshot);
+    }
+
+    private void ApplyTaskText(string main, string detail)
+    {
+        main = main ?? "";
+        detail = detail ?? "";
+
+        if (taskInstructionLabel != null && main != _lastTaskText)
         {
-            string progress = "STEP " + (activeIndex + 1) + " OF " + stepCount;
-            if (stepProgressLabel.text != progress) stepProgressLabel.text = progress;
+            _lastTaskText = main;
+            if (taskTypewriter != null) taskTypewriter.Play(main);
+            else taskInstructionLabel.text = main;
         }
+
+        if (taskDetailLabel != null && detail != _lastDetailText)
+        {
+            _lastDetailText = detail;
+            if (taskDetailTypewriter != null) taskDetailTypewriter.Play(detail);
+            else taskDetailLabel.text = detail;
+        }
+    }
+
+    private void UpdateProgress(string progress)
+    {
+        if (stepProgressLabel == null) return;
+        if (progress == _lastProgressText) return;
+        _lastProgressText = progress;
+        stepProgressLabel.text = progress;
+    }
+
+    // ------------------------------------------------------------------ guided shop
+
+    private void ApplyShopGuidance(GuidedInstruction snapshot)
+    {
+        ShopUI shop = ResolveShop();
+        if (shop == null) return;
+
+        bool hasNeeded = snapshot != null && !string.IsNullOrEmpty(snapshot.NeededComponentName);
+
+        // Only the category/component for the next needed part stays clickable.
+        foreach (KeyValuePair<ComponentCategory, Button> kvp in shop.CategoryButtons)
+        {
+            if (kvp.Value == null) continue;
+            kvp.Value.interactable = hasNeeded && kvp.Key == snapshot.NeededCategory;
+        }
+
+        foreach (KeyValuePair<ComponentEntrySO, Button> kvp in shop.ComponentButtons)
+        {
+            if (kvp.Value == null) continue;
+            ComponentEntrySO comp = kvp.Key;
+            bool allowed = hasNeeded && comp != null &&
+                           comp.category == snapshot.NeededCategory &&
+                           string.Equals(comp.componentName, snapshot.NeededComponentName, System.StringComparison.OrdinalIgnoreCase);
+            kvp.Value.interactable = allowed;
+        }
+
+        // Values stay clickable: picking a wrong value lets the assistant explain why
+        // it is wrong and guide the player to scrap it in the delete bin.
+        foreach (Button valueButton in shop.ValueButtons)
+        {
+            if (valueButton != null) valueButton.interactable = true;
+        }
+        if (shop.ConfirmButton != null) shop.ConfirmButton.interactable = true;
+
+        List<Button> desired = new List<Button>();
+        if (shop.IsOpen && snapshot != null)
+        {
+            switch (snapshot.ShopTarget)
+            {
+                case GuidedShopTarget.Category:
+                    if (shop.CategoryButtons.TryGetValue(snapshot.NeededCategory, out Button categoryButton) && categoryButton != null)
+                        desired.Add(categoryButton);
+                    break;
+
+                case GuidedShopTarget.Component:
+                    foreach (KeyValuePair<ComponentEntrySO, Button> kvp in shop.ComponentButtons)
+                    {
+                        ComponentEntrySO comp = kvp.Key;
+                        if (comp == null || kvp.Value == null) continue;
+                        if (comp.category == snapshot.NeededCategory &&
+                            string.Equals(comp.componentName, snapshot.NeededComponentName, System.StringComparison.OrdinalIgnoreCase))
+                        {
+                            desired.Add(kvp.Value);
+                            break;
+                        }
+                    }
+                    break;
+
+                case GuidedShopTarget.Value:
+                    if (snapshot.ShopTargetValueIndex == -2)
+                    {
+                        foreach (Button valueButton in shop.ValueButtons)
+                            if (valueButton != null) desired.Add(valueButton);
+                    }
+                    else if (snapshot.ShopTargetValueIndex >= 0 && snapshot.ShopTargetValueIndex < shop.ValueButtons.Count)
+                    {
+                        Button valueButton = shop.ValueButtons[snapshot.ShopTargetValueIndex];
+                        if (valueButton != null) desired.Add(valueButton);
+                    }
+                    break;
+
+                case GuidedShopTarget.Spawn:
+                    if (shop.ConfirmButton != null && shop.ConfirmButton.gameObject.activeInHierarchy)
+                        desired.Add(shop.ConfirmButton);
+                    break;
+            }
+        }
+
+        SetGuidedHighlights(desired);
+    }
+
+    private void SetGuidedHighlights(List<Button> desired)
+    {
+        for (int i = _highlights.Count - 1; i >= 0; i--)
+        {
+            HighlightEntry entry = _highlights[i];
+            bool keep = entry.button != null && entry.highlight != null && desired.Contains(entry.button);
+            if (keep) continue;
+
+            if (entry.highlight != null) Destroy(entry.highlight.gameObject);
+            _highlights.RemoveAt(i);
+        }
+
+        for (int i = 0; i < desired.Count; i++)
+        {
+            Button button = desired[i];
+            if (button == null || !button.gameObject.activeInHierarchy) continue;
+
+            bool already = false;
+            for (int j = 0; j < _highlights.Count; j++)
+            {
+                if (_highlights[j].button == button) { already = true; break; }
+            }
+            if (already) continue;
+
+            UIButtonHighlight highlight = UIButtonHighlight.Attach(button, highlightColor);
+            if (highlight != null)
+                _highlights.Add(new HighlightEntry { button = button, highlight = highlight });
+        }
+    }
+
+    private void ClearGuidedHighlights()
+    {
+        for (int i = 0; i < _highlights.Count; i++)
+        {
+            if (_highlights[i].highlight != null) Destroy(_highlights[i].highlight.gameObject);
+        }
+        _highlights.Clear();
     }
 
     // ------------------------------------------------------------------ view switching (smooth)
@@ -369,35 +530,30 @@ public class GuidedLevelController : MonoBehaviour
         _currentView = view;
 
         bool showInstructions = view == PanelView.Instructions;
-        bool showWarning = view == PanelView.Warning;
         bool showOutcome = view == PanelView.Outcome;
 
         if (instant)
         {
             if (instructionsView != null) instructionsView.SetActive(showInstructions);
-            if (warningView != null) warningView.SetActive(showWarning);
             if (outcomeView != null) outcomeView.SetActive(showOutcome);
             if (toggleInstructionsButton != null)
                 toggleInstructionsButton.gameObject.SetActive(showInstructions);
             SetGroupAlpha(_instructionsGroup, showInstructions ? 1f : 0f);
-            SetGroupAlpha(_warningGroup, showWarning ? 1f : 0f);
             SetGroupAlpha(_outcomeGroup, showOutcome ? 1f : 0f);
             return;
         }
 
         // Soft crossfade between views: no hard cuts.
         if (_viewFade != null) StopCoroutine(_viewFade);
-        _viewFade = StartCoroutine(FadeViews(showInstructions, showWarning, showOutcome));
+        _viewFade = StartCoroutine(FadeViews(showInstructions, showOutcome));
     }
 
-    private System.Collections.IEnumerator FadeViews(bool showInstructions, bool showWarning, bool showOutcome)
+    private System.Collections.IEnumerator FadeViews(bool showInstructions, bool showOutcome)
     {
         const float duration = 0.16f;
 
         if (instructionsView != null && instructionsView.activeSelf != showInstructions)
             instructionsView.SetActive(true);
-        if (warningView != null && warningView.activeSelf != showWarning)
-            warningView.SetActive(true);
         if (outcomeView != null && outcomeView.activeSelf != showOutcome)
             outcomeView.SetActive(true);
 
@@ -407,18 +563,15 @@ public class GuidedLevelController : MonoBehaviour
             a += Time.unscaledDeltaTime;
             float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(a / duration));
             SetGroupAlpha(_instructionsGroup, showInstructions ? k : 1f - k);
-            SetGroupAlpha(_warningGroup, showWarning ? k : 1f - k);
             SetGroupAlpha(_outcomeGroup, showOutcome ? k : 1f - k);
             yield return null;
         }
 
         if (instructionsView != null) instructionsView.SetActive(showInstructions);
-        if (warningView != null) warningView.SetActive(showWarning);
         if (outcomeView != null) outcomeView.SetActive(showOutcome);
         if (toggleInstructionsButton != null)
             toggleInstructionsButton.gameObject.SetActive(showInstructions);
         SetGroupAlpha(_instructionsGroup, showInstructions ? 1f : 0f);
-        SetGroupAlpha(_warningGroup, showWarning ? 1f : 0f);
         SetGroupAlpha(_outcomeGroup, showOutcome ? 1f : 0f);
         _viewFade = null;
     }
@@ -431,134 +584,63 @@ public class GuidedLevelController : MonoBehaviour
         group.blocksRaycasts = alpha > 0.5f;
     }
 
-    // ------------------------------------------------------------------ assistant panel
-
-    private void UpdateAssistant(GuidedInstruction snapshot)
-    {
-        if (snapshot == null || assistantTransition == null) return;
-
-        string corrective = snapshot.AssistantCorrective ?? "";
-        string hint = snapshot.AssistantHint ?? "";
-        string positive = snapshot.AssistantPositive ?? "";
-
-        string message = "";
-
-        if (corrective.Length > 0)
-        {
-            message = corrective;
-            if (hint.Length > 0) message += "\n" + hint;
-            ShowAssistant(message, positive: false);
-            return;
-        }
-
-        if (positive.Length > 0)
-        {
-            message = positive;
-            if (hint.Length > 0) message += "\n" + hint;
-            // Positive notes show once per distinct message, then auto-hide.
-            if (message != _lastPositiveText)
-            {
-                _lastPositiveText = message;
-                ShowAssistant(message, positive: true);
-            }
-            return;
-        }
-
-        HideAssistant();
-    }
-
-    private void ShowAssistant(string message, bool positive)
-    {
-        if (assistantPanelRoot != null && !assistantPanelRoot.activeSelf)
-        {
-            assistantPanelRoot.SetActive(true);
-            if (assistantTransition != null) assistantTransition.ShowInstant();
-        }
-
-        if (_assistantActiveText != message)
-        {
-            _assistantActiveText = message;
-            if (assistantTypewriter != null) assistantTypewriter.Play(message);
-            else if (assistantTextLabel != null) assistantTextLabel.text = message;
-
-            if (positive) _assistantHideAt = Time.unscaledTime + assistantPositiveSeconds;
-            else _assistantHideAt = -1f;
-            _assistantIsPositive = positive;
-        }
-        else if (positive)
-        {
-            // Same message still valid: keep its countdown alive.
-            _assistantHideAt = Mathf.Max(_assistantHideAt, Time.unscaledTime + 1f);
-        }
-
-        if (assistantTransition != null && !assistantTransition.IsShown) assistantTransition.Show();
-    }
-
-    private void HideAssistant(bool instant = false)
-    {
-        _assistantActiveText = null;
-        _lastPositiveText = null;
-        _assistantHideAt = -1f;
-
-        if (assistantTransition == null) return;
-        if (instant) assistantTransition.HideInstant();
-        else assistantTransition.Hide();
-    }
-
-    private void UpdateAssistantAutoHide()
-    {
-        if (_assistantHideAt > 0f && Time.unscaledTime >= _assistantHideAt)
-        {
-            _assistantHideAt = -1f;
-            HideAssistant();
-        }
-    }
-
     // ------------------------------------------------------------------ warnings
 
     private void OnTroubleshootClicked()
     {
-        if (_currentView != PanelView.Warning || _activeWarning == WarningKind.None) return;
+        if (!_warningPopupVisible || _activeWarning == WarningKind.None) return;
         PlayClick();
-        _hintsVisible = !_hintsVisible;
-        ApplyHintsVisibility();
+        _troubleshootingKind = _activeWarning;
+        HideWarningPopup();
+        ShowTroubleshootTask(_troubleshootingKind);
     }
 
-    private void ApplyHintsVisibility()
+    private void ShowTroubleshootTask(WarningKind kind)
     {
-        if (warningHintsPanel != null) warningHintsPanel.SetActive(_hintsVisible);
-        if (troubleshootLabel != null)
-            troubleshootLabel.text = _hintsVisible ? "Hide Hints" : "Troubleshoot";
+        if (kind == WarningKind.None) return;
+
+        // Make sure the fix steps are visible even if instructions were toggled off.
+        _instructionsVisible = true;
+        ApplyInstructionsState();
+        SetView(PanelView.Instructions);
+
+        if (kind == WarningKind.Reversed)
+        {
+            ApplyTaskText(
+                "Troubleshooting: the LED is reversed.",
+                "1. Pull the LED out of the breadboard. 2. Turn it around so the longer leg (anode) faces the resistor and battery + side. 3. Push both legs into free holes in the same row. I will clear this warning once it is oriented correctly.");
+        }
+        else
+        {
+            ApplyTaskText(
+                "Troubleshooting: too much current is flowing through the LED.",
+                "1. Switch the battery off. 2. Put the 330 \u03a9 resistor in series between the battery + wire and the LED's longer leg (anode). 3. Check the LED, reconnect and switch the battery on. 330 \u03a9 keeps the current near 9 mA, safely below the 20 mA limit.");
+        }
+        UpdateProgress("TROUBLESHOOTING");
     }
 
     private void ShowWarning(WarningKind kind, LEDComponent led)
     {
-        bool changed = _currentView != PanelView.Warning || _activeWarning != kind || _warningLed != led;
-        if (changed)
+        bool high = kind == WarningKind.Overcurrent;
+        Color risk = high ? highRiskColor : mediumRiskColor;
+        bool changed = _activeWarning != kind || _warningLed != led;
+
+        _activeWarning = kind;
+        _warningLed = led;
+
+        if (warningSeverityLabel != null)
         {
-            _activeWarning = kind;
-            _warningLed = led;
-            _hintsVisible = false;
-            ApplyHintsVisibility();
-
-            bool high = kind == WarningKind.Overcurrent;
-            Color risk = high ? highRiskColor : mediumRiskColor;
-
-            if (warningSeverityLabel != null)
-            {
-                warningSeverityLabel.text = high ? "HIGH RISK" : "MEDIUM RISK";
-                warningSeverityLabel.color = risk;
-            }
-            if (warningTitleLabel != null)
-                warningTitleLabel.text = high ? "LED will burn out" : "LED is reversed";
-            if (warningHintsLabel != null)
-            {
-                warningHintsLabel.text = high
-                    ? "- Add a resistor in series with the LED.\n- Use 330 \u2126 with the 5 V battery (about 9 mA).\n- Never connect the LED straight across the battery."
-                    : "- Swap the LED's two legs.\n- Anode (longer leg): toward the resistor and battery +.\n- Cathode (shorter leg, flat side): toward battery -.";
-            }
-            SetView(PanelView.Warning);
+            warningSeverityLabel.text = high ? "HIGH RISK" : "MEDIUM RISK";
+            warningSeverityLabel.color = risk;
         }
+        if (warningTitleLabel != null)
+            warningTitleLabel.text = high ? "LED will burn out" : "LED is reversed";
+        if (warningTriangle != null)
+        {
+            warningTriangle.color = risk;
+            warningTriangle.SetVerticesDirty();
+        }
+        if (warningAccent != null) warningAccent.color = risk;
 
         if (warningBodyLabel != null)
         {
@@ -577,15 +659,62 @@ public class GuidedLevelController : MonoBehaviour
 
             if (warningBodyLabel.text != body) warningBodyLabel.text = body;
         }
+
+        if (warningPanelRoot != null)
+        {
+            // The hide animation deactivates the canvas (child of the follow anchor),
+            // so the canvas itself must be re-activated before showing again.
+            GameObject warningCanvas = warningTransition != null ? warningTransition.gameObject : warningPanelRoot;
+            bool canvasActive = warningCanvas != null && warningCanvas.activeInHierarchy;
+
+            if (!_warningPopupVisible || !canvasActive)
+            {
+                if (warningFollow != null) warningFollow.SnapToPlayer();
+                warningPanelRoot.SetActive(true);
+                if (warningTransition != null)
+                {
+                    if (warningCanvas != null && !warningCanvas.activeSelf) warningCanvas.SetActive(true);
+                    warningTransition.HideInstant();
+                    warningTransition.Show();
+                }
+                _warningPopupVisible = true;
+            }
+            else if (changed && warningFollow != null)
+            {
+                warningFollow.SnapToPlayer();
+            }
+        }
+
+        // Tell the player what to do on the single task / assistant panel.
+        _instructionsVisible = true;
+        ApplyInstructionsState();
+        SetView(PanelView.Instructions);
+        ApplyTaskText(
+            high ? "Warning: too much current is about to burn out the LED." : "Warning: the LED is connected backwards.",
+            "Use Troubleshoot on the warning panel and I will give you the fix step by step - or choose Run Anyway to see what happens.");
+        UpdateProgress("ATTENTION");
+    }
+
+    private void HideWarningPopup()
+    {
+        _warningPopupVisible = false;
+
+        GameObject warningCanvas = warningTransition != null ? warningTransition.gameObject : warningPanelRoot;
+        if (warningCanvas == null || !warningCanvas.activeSelf) return;
+
+        if (warningTransition != null) warningTransition.Hide();
+        else warningCanvas.SetActive(false);
     }
 
     private void OnRunAnywayClicked()
     {
-        if (_currentView != PanelView.Warning || _activeWarning == WarningKind.None) return;
+        if (!_warningPopupVisible || _activeWarning == WarningKind.None) return;
         PlayClick();
 
         LEDComponent led = _warningLed;
-        if (_activeWarning == WarningKind.Reversed)
+        WarningKind kind = _activeWarning;
+
+        if (kind == WarningKind.Reversed)
         {
             _outcomeKind = OutcomeKind.StayedOff;
             _outcomeLed = led;
@@ -614,7 +743,9 @@ public class GuidedLevelController : MonoBehaviour
 
         _showingOutcome = true;
         _activeWarning = WarningKind.None;
+        _troubleshootingKind = WarningKind.None;
         _warningLed = null;
+        HideWarningPopup();
         _outcomeSignature = ComputeCircuitSignature();
         ShowOutcome();
     }
@@ -639,6 +770,7 @@ public class GuidedLevelController : MonoBehaviour
             if (outcomeOverlineLabel != null) outcomeOverlineLabel.color = risk;
 
             SetView(PanelView.Outcome);
+            UpdateProgress("OUTCOME");
         }
     }
 
@@ -691,14 +823,21 @@ public class GuidedLevelController : MonoBehaviour
 
         if (overcurrentLed != null)
         {
-            ShowWarning(WarningKind.Overcurrent, overcurrentLed);
+            HandleDetectedWarning(WarningKind.Overcurrent, overcurrentLed);
             return;
         }
         if (reversedLed != null)
         {
-            ShowWarning(WarningKind.Reversed, reversedLed);
+            HandleDetectedWarning(WarningKind.Reversed, reversedLed);
             return;
         }
+
+        // No active electrical warnings.
+        _troubleshootingKind = WarningKind.None;
+        _activeWarning = WarningKind.None;
+        _warningLed = null;
+        HideWarningPopup();
+
         if (glowingLed != null)
         {
             CompleteExperiment();
@@ -706,6 +845,20 @@ public class GuidedLevelController : MonoBehaviour
         }
 
         RefreshInstructions();
+    }
+
+    private void HandleDetectedWarning(WarningKind kind, LEDComponent led)
+    {
+        if (_troubleshootingKind == kind)
+        {
+            ShowTroubleshootTask(kind);
+            return;
+        }
+
+        if (_troubleshootingKind != WarningKind.None)
+            _troubleshootingKind = WarningKind.None;
+
+        ShowWarning(kind, led);
     }
 
     private int ComputeCircuitSignature()
@@ -755,8 +908,10 @@ public class GuidedLevelController : MonoBehaviour
         _completed = true;
         _showingOutcome = false;
         _activeWarning = WarningKind.None;
+        _troubleshootingKind = WarningKind.None;
 
-        HideAssistant(instant: true);
+        HideWarningPopup();
+        ClearGuidedHighlights();
 
         if (mainPanelRoot != null)
         {
