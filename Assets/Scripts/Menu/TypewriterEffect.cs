@@ -21,15 +21,56 @@ public class TypewriterEffect : MonoBehaviour
     [Tooltip("Punctuation (., ! ? :) adds this much extra pause. 0 = none.")]
     [SerializeField, Range(0f, 0.5f)] private float punctuationPause = 0.06f;
 
+    [Header("Sound")]
+    [Tooltip("Soft tick played while characters reveal. Leave empty for silent typing.")]
+    [SerializeField] private AudioClip typeClip;
+    [Tooltip("Volume of each typing tick (kept subtle).")]
+    [SerializeField, Range(0f, 0.5f)] private float typeVolume = 0.07f;
+    [Tooltip("Play one tick every N revealed characters.")]
+    [SerializeField, Range(1, 8)] private int charactersPerTick = 2;
+    [Tooltip("Minimum seconds between ticks so fast lines never turn into a buzz.")]
+    [SerializeField] private float minTickInterval = 0.045f;
+    [Tooltip("Random pitch variation around 1.0 for a natural typing feel.")]
+    [SerializeField, Range(0f, 0.3f)] private float pitchJitter = 0.06f;
+
     private TextMeshProUGUI _label;
     private Coroutine _routine;
     private string _target;
+    private AudioSource _audio;
+    private float _nextTickAt;
 
     public bool IsTyping => _routine != null;
 
     private void Awake()
     {
         _label = GetComponent<TextMeshProUGUI>();
+    }
+
+    private void EnsureAudio()
+    {
+        if (_audio != null) return;
+        _audio = GetComponent<AudioSource>();
+        if (_audio == null && typeClip != null)
+        {
+            _audio = gameObject.AddComponent<AudioSource>();
+            _audio.playOnAwake = false;
+            _audio.loop = false;
+            _audio.spatialBlend = 0f;
+            _audio.dopplerLevel = 0f;
+            _audio.volume = 1f;
+        }
+    }
+
+    private void PlayTypeTick()
+    {
+        if (typeClip == null) return;
+        if (Time.unscaledTime < _nextTickAt) return;
+        EnsureAudio();
+        if (_audio == null) return;
+
+        _nextTickAt = Time.unscaledTime + Mathf.Max(0.01f, minTickInterval);
+        _audio.pitch = 1f + Random.Range(-pitchJitter, pitchJitter);
+        _audio.PlayOneShot(typeClip, typeVolume);
     }
 
     private void OnDestroy()
@@ -53,6 +94,7 @@ public class TypewriterEffect : MonoBehaviour
         StopAll();
         EnsureLabel();
         _target = text ?? "";
+        _label.maxVisibleCharacters = int.MaxValue;
         if (clearOnPlay) _label.text = "";
         if (charactersPerSecond <= 0f || _target.Length == 0)
         {
@@ -68,6 +110,7 @@ public class TypewriterEffect : MonoBehaviour
         if (_routine == null) return;
         StopAll();
         EnsureLabel();
+        _label.maxVisibleCharacters = int.MaxValue;
         _label.text = _target ?? "";
     }
 
@@ -99,6 +142,8 @@ public class TypewriterEffect : MonoBehaviour
                 _label.maxVisibleCharacters = visible;
                 char c = _target[visible - 1];
                 bool punctuation = c == '.' || c == '!' || c == '?' || c == ',' || c == ':' || c == ';';
+                if (!char.IsWhiteSpace(c) && visible % Mathf.Max(1, charactersPerTick) == 0)
+                    PlayTypeTick();
                 nextRevealAt = Time.unscaledTime + interval + (punctuation ? punctuationPause : 0f);
             }
             yield return null;

@@ -63,12 +63,15 @@ private const float GuideCanvasH = 300f;     // canvas height in px
 private const float GuideScale   = 0.00112f; // world size multiplier (smaller = smaller panel)
 ```
 
-**Typewriter speed** — same file, where the labels are built:
+**Typewriter speed & sound** — same file, where the labels are built:
 ```csharp
 SetProp(taskTypewriter,       "charactersPerSecond", 55f); // main line
 SetProp(taskDetailTypewriter, "charactersPerSecond", 85f); // detail line
+SetRef(taskTypewriter, "typeClip", typeTickClip);          // soft typing tick
+SetProp(taskTypewriter, "typeVolume", 0.07f);              // 0 = silent
 ```
-(higher = faster; 0 = instant)
+(higher = faster; 0 = instant). The typing tick is optional: leave `typeClip` empty for
+silent typing; `TypewriterEffect` adds its own 2D `AudioSource` at runtime.
 
 **Wording** — all situational / assistant text lives in
 `Assets/Scripts/Menu/GuidedInstructionEngine.cs`:
@@ -132,21 +135,39 @@ wiring and power-on. The sandbox `Lab` scene is unaffected; the restriction live
 
 ---
 
-## 4. Start panel (fixed on the player's left until Start is pressed)
+## 4. Start panel (circuit diagram, then fixed circuit reference)
 
-**Placement** — `BuildGuidedStartPanel()` uses the same fixed `LeftPanel*` anchor as
-the task/assistant panel and turns to face the player via `WorldBillboard`. It never
-follows the player.
+`BuildGuidedStartPanel()` uses the same fixed `LeftPanel*` anchor as the task/assistant
+panel and turns to face the player via `WorldBillboard`. It never follows the player.
 
-**Intro typewriter text & speed** — the text lives in `GuidedLevelController.cs`:
-```csharp
-[SerializeField] private string introText = "Welcome to Experiment 01. ...";
-```
-(or edit the `introText` field on the "Guided Controller" object in Level01 — no rebuild
-needed for text changes).
+The panel shows:
+- a short typewriter line (`introText` in `GuidedLevelController.cs`, default
+  `"Build this series circuit on the breadboard:"`), and
+- a **circuit diagram card** built in `BuildGuidedStartPanel()`: 5 V battery with its
+  `+` / `−` terminals, jumper wire 1, 330 Ω resistor, shared breadboard strip to the
+  LED's anode (longer leg), LED cathode (shorter leg), jumper wire 2 back to battery `−`,
+  plus the short orientation tip. There is **no Skip button**.
+
+**Typewriter sound** — `TypewriterEffect.cs` plays a soft tick (`UI_Click_Soft.wav`)
+while characters reveal. Tunables on the component:
+`typeClip`, `typeVolume` (default 0.07; builder uses 0.09 / 0.07 / 0.05),
+`charactersPerTick` (2), `minTickInterval` (0.045 s), `pitchJitter` (0.06).
 Speed: builder line `SetProp(introTypewriter, "charactersPerSecond", 55f);`
 
-**Skip button** — completes the intro text instantly; the panel remains until Start.
+**After Start** — the Start button hides and the panel stays visible as the circuit
+reference: it enlarges slightly (`StartPanelReferenceScale = 1.15`) and slides backward
+to the fixed `Guided Reference Anchor` while the task/assistant panel takes the left
+slot. Placement constants in `OpenLabSceneBuilder.Guided.cs`:
+```csharp
+private const float ReferenceForward = 2.40f;
+private const float ReferenceRight   = -0.40f;
+private const float ReferenceUp      = 0.36f;
+private const float ReferenceTilt    = -5f;
+private const float StartPanelReferenceScale = 1.15f;
+```
+The move takes `startPanelMoveDuration` seconds (0.7 s). On experiment completion the
+reference panel hides and the completion panel appears. Rebuild `Level01` after changing
+these values or the diagram layout.
 
 ---
 

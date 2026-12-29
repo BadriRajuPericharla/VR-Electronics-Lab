@@ -1,5 +1,6 @@
-
 using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit;
 
 public class JumperWireComponent : CircuitComponent
 {
@@ -7,6 +8,8 @@ public class JumperWireComponent : CircuitComponent
     public PlugSnappable plugB;
     public float wireResistance = 0.0001f;
     private CircuitSolver solver;
+
+    [System.NonSerialized] public bool isBeingDestroyed;
 
     private void Awake()
     {
@@ -72,7 +75,7 @@ public class JumperWireComponent : CircuitComponent
 
     public void OnPlugSnapped()
     {
-        if(plugA.isSnapped && plugB.isSnapped)
+        if(plugA != null && plugB != null && plugA.isSnapped && plugB.isSnapped)
         {
             if (solver != null) solver.RegisterComponent(this);
         }
@@ -85,5 +88,72 @@ public class JumperWireComponent : CircuitComponent
         AudioManager.instance?.PlayDetachSound();
     }
 
+    /// <summary>
+    /// Called when one of the plugs is destroyed from outside (for example the
+    /// battery it is snapped to was deleted). A jumper wire must never survive
+    /// with only one tip, so the whole wire is removed together with it.
+    /// </summary>
+    public void OnPlugDestroyed(PlugSnappable destroyedPlug)
+    {
+        if (isBeingDestroyed) return;
+        ReleaseAndDestroy(destroyedPlug);
+    }
 
+    /// <summary>
+    /// Releases both plugs (breadboard holes / battery snap targets), unregisters
+    /// the wire from the solver and destroys the whole wire with both tips.
+    /// </summary>
+    public void ReleaseAndDestroy(PlugSnappable alreadyBeingDestroyed = null)
+    {
+        if (isBeingDestroyed) return;
+        isBeingDestroyed = true;
+
+        if (solver == null) solver = FindAnyObjectByType<CircuitSolver>();
+        if (solver != null) solver.UnRegisterComponent(this);
+
+        ReleasePlug(plugA);
+        ReleasePlug(plugB);
+
+        if (plugA != null && plugA != alreadyBeingDestroyed) Destroy(plugA.gameObject);
+        if (plugB != null && plugB != alreadyBeingDestroyed) Destroy(plugB.gameObject);
+        if (gameObject != null) Destroy(gameObject);
+    }
+
+    /// <summary>
+    /// Frees everything a single plug occupies: its breadboard hole, a battery
+    /// snap target, the held state and its leg references.
+    /// </summary>
+    public static void ReleasePlug(PlugSnappable plug)
+    {
+        if (plug == null) return;
+
+        ComponentLeg leg = plug.leg;
+        if (leg != null)
+        {
+            if (!string.IsNullOrEmpty(leg.occupiedHoleKey))
+            {
+                BreadboardManager bbm = plug.breadboardManager != null
+                    ? plug.breadboardManager
+                    : FindAnyObjectByType<BreadboardManager>();
+                if (bbm != null) bbm.ReleaseHole(leg.occupiedHoleKey);
+                leg.occupiedHoleKey = "";
+            }
+
+            if (leg.snapTarget != null && leg.snapTarget.isOccupied)
+                leg.snapTarget.isOccupied = false;
+
+            leg.ClearSnap();
+        }
+
+        if (plug.occupiedTarget != null)
+        {
+            if (plug.occupiedTarget.isOccupied) plug.occupiedTarget.isOccupied = false;
+            plug.occupiedTarget = null;
+        }
+
+        plug.isSnapped = false;
+
+        XRGrabInteractable grab = plug.GetComponent<XRGrabInteractable>();
+        if (grab != null && grab.isSelected) grab.enabled = false;
+    }
 }

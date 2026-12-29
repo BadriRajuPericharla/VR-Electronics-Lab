@@ -26,6 +26,23 @@ public class PlugSnappable : MonoBehaviour
         xrGrab.selectExited.AddListener(OnReleased);
     }
 
+    private void OnDestroy()
+    {
+        if (xrGrab != null)
+        {
+            xrGrab.selectEntered.RemoveListener(OnGrabbed);
+            xrGrab.selectExited.RemoveListener(OnReleased);
+        }
+
+        // If this tip is destroyed by something else (for example the battery it
+        // is snapped to was deleted), take the whole jumper wire with it instead
+        // of leaving a broken wire with one missing tip behind.
+        if (!Application.isPlaying) return;
+        if (!gameObject.scene.isLoaded) return;
+        if (parentWire != null && !parentWire.isBeingDestroyed)
+            parentWire.OnPlugDestroyed(this);
+    }
+
     private void OnGrabbed(SelectEnterEventArgs args)
     {
         if (isSnapped)

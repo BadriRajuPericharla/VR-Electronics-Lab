@@ -75,13 +75,13 @@ public class TriggerRemoveComp : MonoBehaviour
 
     private CircuitComponent GetHeldCircuitComponent(Collider other)
     {
-        CircuitComponent comp = other.GetComponentInParent<CircuitComponent>();
-        if (comp != null) return comp;
-
+        // Check the plug first: a snapped plug is re-parented under the battery
+        // SnapTarget, so GetComponentInParent<CircuitComponent>() would return the
+        // battery instead of the jumper wire the player is actually holding.
         PlugSnappable plug = other.GetComponentInParent<PlugSnappable>();
-        if (plug != null) return plug.parentWire;
+        if (plug != null && plug.parentWire != null) return plug.parentWire;
 
-        return null;
+        return other.GetComponentInParent<CircuitComponent>();
     }
 
 
@@ -99,11 +99,37 @@ public class TriggerRemoveComp : MonoBehaviour
         CircuitComponent circuitComp = comp.GetComponent<CircuitComponent>();
         if (circuitComp == null) circuitComp = comp.GetComponentInChildren<CircuitComponent>();
 
+        // Deleting a jumper wire always deletes the whole wire (both tips).
+        if (circuitComp is JumperWireComponent wire)
+        {
+            if (!wire.isBeingDestroyed)
+            {
+                wire.ReleaseAndDestroy();
+                AudioManager.instance?.PlayComponentDestroySound();
+            }
+            return;
+        }
+
         BreadboardManager bbm = FindAnyObjectByType<BreadboardManager>();
         CircuitSolver solver = FindAnyObjectByType<CircuitSolver>();
 
         if (circuitComp != null)
         {
+            // Any jumper wire snapped to this part must go with it, so a wire is
+            // never left behind with one tip missing. Collect first because
+            // destroying a wire changes the hierarchy.
+            List<JumperWireComponent> attachedWires = new List<JumperWireComponent>();
+            foreach (PlugSnappable plug in circuitComp.GetComponentsInChildren<PlugSnappable>(true))
+            {
+                if (plug != null && plug.parentWire != null && !attachedWires.Contains(plug.parentWire))
+                    attachedWires.Add(plug.parentWire);
+            }
+            foreach (JumperWireComponent attachedWire in attachedWires)
+            {
+                if (attachedWire != null && !attachedWire.isBeingDestroyed)
+                    attachedWire.ReleaseAndDestroy();
+            }
+
             // Release any occupied breadboard holes
             if (bbm != null && circuitComp.legs != null)
             {
@@ -117,22 +143,6 @@ public class TriggerRemoveComp : MonoBehaviour
                 }
             }
             if (solver != null) solver.UnRegisterComponent(circuitComp);
-        }
-
-        // Jumper wires: handle plugs
-        PlugSnappable[] plugs = comp.GetComponentsInChildren<PlugSnappable>();
-        foreach (PlugSnappable plug in plugs)
-        {
-            if (plug == null) continue;
-            if (plug.leg != null && bbm != null && !string.IsNullOrEmpty(plug.leg.occupiedHoleKey))
-            {
-                bbm.ReleaseHole(plug.leg.occupiedHoleKey);
-                plug.leg.occupiedHoleKey = "";
-            }
-            if (plug.parentWire != null && solver != null)
-            {
-                solver.UnRegisterComponent(plug.parentWire);
-            }
         }
 
         Destroy(comp);
