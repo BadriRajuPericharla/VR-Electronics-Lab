@@ -9,7 +9,9 @@ using UnityEngine.XR.Interaction.Toolkit;
 ///
 /// Panels (all fixed in the world, none follows the player; each only turns in yaw
 /// to face the player via WorldBillboard):
-///   Start panel      - fixed on the player's left, typewriter intro, Skip + Start buttons.
+///   Start panel      - fixed on the player's left, shows the target circuit with values
+///                      and terminals; Start opens the experiment and the panel then
+///                      enlarges and slides backward as a fixed circuit reference.
 ///   Task / Assistant - same fixed left spot: live situation-aware text, typewriter
 ///                      reveal, step progress, shop button highlights and guided shop order.
 ///   Warning popup    - separate fixed alarm panel high in front with a risk-coloured
@@ -27,14 +29,14 @@ public class GuidedLevelController : MonoBehaviour
     [Header("Start")]
     [SerializeField] private GameObject startPanelRoot;
     [SerializeField] private Button startButton;
-    [SerializeField] private Button skipButton;
     [SerializeField] private TextMeshProUGUI introLabel;
     [SerializeField] private TypewriterEffect introTypewriter;
     [SerializeField] private UIPanelTransition startTransition;
-    [SerializeField] private string introText =
-        "Welcome to Experiment 01: Light the LED safely. You will build a circuit with a 5v battery, a 330 \u03a9 resistor, an LED and 2 jumper wires. " +
-        "This panel on your left always shows your exact next step - including which shop buttons to click. " +
-        "Press B on your right controller (or Space on the keyboard) to open the shop.";
+    [SerializeField] private Transform startPanelCanvas;
+    [SerializeField] private Transform startReferenceAnchor;
+    [SerializeField] private float startPanelReferenceScale = 1.15f;
+    [SerializeField] private float startPanelMoveDuration = 0.7f;
+    [SerializeField] private string introText = "Build this series circuit on the breadboard:";
 
     [Header("Task / Assistant Panel")]
     [SerializeField] private GameObject mainPanelRoot;
@@ -154,7 +156,6 @@ public class GuidedLevelController : MonoBehaviour
         if (outcomeView != null) _outcomeGroup = EnsureGroup(outcomeView);
 
         if (startButton != null) startButton.onClick.AddListener(OnStartClicked);
-        if (skipButton != null) skipButton.onClick.AddListener(OnSkipIntroClicked);
         if (toggleInstructionsButton != null) toggleInstructionsButton.onClick.AddListener(ToggleInstructions);
         if (backToGalleryButton != null) backToGalleryButton.onClick.AddListener(OnBackClicked);
         if (troubleshootButton != null) troubleshootButton.onClick.AddListener(OnTroubleshootClicked);
@@ -192,7 +193,6 @@ public class GuidedLevelController : MonoBehaviour
         if (_shopUiCache != null) _shopUiCache.StateChanged -= OnShopStateChanged;
 
         if (startButton != null) startButton.onClick.RemoveListener(OnStartClicked);
-        if (skipButton != null) skipButton.onClick.RemoveListener(OnSkipIntroClicked);
         if (toggleInstructionsButton != null) toggleInstructionsButton.onClick.RemoveListener(ToggleInstructions);
         if (backToGalleryButton != null) backToGalleryButton.onClick.RemoveListener(OnBackClicked);
         if (troubleshootButton != null) troubleshootButton.onClick.RemoveListener(OnTroubleshootClicked);
@@ -249,12 +249,6 @@ public class GuidedLevelController : MonoBehaviour
         else if (introLabel != null) introLabel.text = introText;
     }
 
-    private void OnSkipIntroClicked()
-    {
-        PlayClick();
-        if (introTypewriter != null) introTypewriter.Skip();
-    }
-
     private void OnStartClicked()
     {
         if (_started) return;
@@ -263,8 +257,11 @@ public class GuidedLevelController : MonoBehaviour
 
         if (introTypewriter != null) introTypewriter.Skip();
 
-        if (startTransition != null) startTransition.Hide();
-        else if (startPanelRoot != null) startPanelRoot.SetActive(false);
+        // The Start panel stays as the fixed circuit reference: hide the button,
+        // enlarge the panel a little and slide it backward out of the task panel's way.
+        if (startButton != null) startButton.gameObject.SetActive(false);
+        if (startPanelRoot != null && startReferenceAnchor != null && startPanelCanvas != null)
+            StartCoroutine(MoveStartPanelToReference());
 
         if (mainPanelRoot != null) mainPanelRoot.SetActive(true);
         if (mainTransition != null) mainTransition.Show();
@@ -273,6 +270,35 @@ public class GuidedLevelController : MonoBehaviour
 
         _timer = 0f;
         RefreshInstructions();
+    }
+
+    private System.Collections.IEnumerator MoveStartPanelToReference()
+    {
+        Transform anchor = startPanelRoot != null ? startPanelRoot.transform : null;
+        if (anchor == null || startReferenceAnchor == null || startPanelCanvas == null) yield break;
+
+        Vector3 fromPos = anchor.position;
+        Vector3 toPos = startReferenceAnchor.position;
+        Vector3 baseScale = startPanelCanvas.localScale;
+        float targetScale = Mathf.Max(1f, startPanelReferenceScale);
+        float duration = Mathf.Max(0.01f, startPanelMoveDuration);
+        float t = 0f;
+
+        // WorldBillboard on the anchor keeps turning the panel toward the player in
+        // LateUpdate, so this only animates the fixed position and the panel size.
+        while (t < duration)
+        {
+            if (startPanelRoot == null || !startPanelRoot.activeInHierarchy) yield break;
+
+            t += Time.unscaledDeltaTime;
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
+            anchor.position = Vector3.Lerp(fromPos, toPos, k);
+            startPanelCanvas.localScale = baseScale * Mathf.Lerp(1f, targetScale, k);
+            yield return null;
+        }
+
+        if (anchor != null) anchor.position = toPos;
+        if (startPanelCanvas != null) startPanelCanvas.localScale = baseScale * targetScale;
     }
 
     // ------------------------------------------------------------------ update loop
@@ -919,6 +945,10 @@ public class GuidedLevelController : MonoBehaviour
             if (mainTransition != null) mainTransition.Hide();
             else mainPanelRoot.SetActive(false);
         }
+
+        // The circuit reference (the old Start panel) has done its job once the
+        // experiment is complete; free the view for the completion panel.
+        if (startPanelRoot != null) startPanelRoot.SetActive(false);
 
         // Fixed on the player's left (same fixed spot as the task panel, which just
         // hid) and turned to face the player by its WorldBillboard.
