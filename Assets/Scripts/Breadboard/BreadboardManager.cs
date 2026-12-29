@@ -165,6 +165,11 @@ public class BreadboardManager : MonoBehaviour
         }
     }
 
+    public bool IsHoleOccupied(string holeKey)
+    {
+        return !string.IsNullOrEmpty(holeKey) && occupiedHoles.TryGetValue(holeKey, out bool occupied) && occupied;
+    }
+
     private void OnDrawGizmos()
     {
         if (!showGizmos) return;

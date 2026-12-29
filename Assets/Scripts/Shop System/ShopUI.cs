@@ -25,6 +25,12 @@ public class ShopUI : MonoBehaviour
 
     [SerializeField] private TextMeshProUGUI selectedComponentLabel;
 
+    [Header("Spawn Quantity")]
+    [SerializeField] private int spawnQuantity = 1;
+    [SerializeField] private int maxSpawnQuantity = 8;
+
+    private TextMeshProUGUI _quantityLabel;
+
     [Header("Component Scriptable Objs: ")]
     [SerializeField] private List<ComponentEntrySO> allComponents = new List<ComponentEntrySO>();
 
@@ -71,6 +77,7 @@ public class ShopUI : MonoBehaviour
         confirmBtn.onClick.AddListener(OnConfirmPressed);
 
         BuildCategoryBtns();
+        BuildQuantityControls();
     }
 
     private void OnDestroy()
@@ -195,9 +202,133 @@ public class ShopUI : MonoBehaviour
         if (_selectedComponent.HasValues && _selectedIndex >= 0)
             value = _selectedComponent.values[_selectedIndex];
 
-        AudioManager.instance?.PlayComponentSpawnSound();
-        shopSpawner.SpawnInFrontOfCam(_selectedComponent.prefab, value, _selectedIndex);
+        int count = Mathf.Clamp(spawnQuantity, 1, Mathf.Max(1, maxSpawnQuantity));
+        for (int i = 0; i < count; i++)
+        {
+            AudioManager.instance?.PlayComponentSpawnSound();
+            shopSpawner.SpawnInFrontOfCam(_selectedComponent.prefab, value, _selectedIndex);
+        }
+
+        // Back to the default quantity for the next purchase.
+        spawnQuantity = 1;
+        RefreshQuantityLabel();
+
         ToggleShop();
+    }
+
+    // ------------------------------------------------------------------ quantity multiplier
+
+    private void BuildQuantityControls()
+    {
+        if (confirmBtn == null) return;
+        RectTransform confirmRt = confirmBtn.GetComponent<RectTransform>();
+        if (confirmRt == null || confirmRt.parent == null) return;
+
+        // Give the shop panel a little more padding so the quantity row fits neatly.
+        if (shopPanel != null)
+        {
+            RectTransform panelRt = shopPanel.GetComponent<RectTransform>();
+            if (panelRt != null)
+            {
+                bool stretched = !Mathf.Approximately(panelRt.anchorMin.x, panelRt.anchorMax.x) ||
+                                 !Mathf.Approximately(panelRt.anchorMin.y, panelRt.anchorMax.y);
+                panelRt.sizeDelta += stretched ? new Vector2(-28f, -44f) : new Vector2(28f, 44f);
+            }
+        }
+
+        Transform parent = confirmRt.parent;
+
+        // Row sits directly above the Spawn button and matches its width.
+        GameObject rowGo = new GameObject("Quantity Row", typeof(RectTransform));
+        RectTransform row = (RectTransform)rowGo.transform;
+        row.SetParent(parent, false);
+        row.anchorMin = confirmRt.anchorMin;
+        row.anchorMax = confirmRt.anchorMax;
+        row.pivot = confirmRt.pivot;
+        row.sizeDelta = new Vector2(confirmRt.rect.width, 44f);
+        row.anchoredPosition = confirmRt.anchoredPosition + new Vector2(0f, confirmRt.rect.height + 10f);
+
+        Button minus = CloneConfirmButton(row, "Quantity Minus", "\u2212");
+        if (minus != null)
+        {
+            RectTransform rt = minus.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0.5f);
+            rt.anchorMax = new Vector2(0f, 0.5f);
+            rt.pivot = new Vector2(0f, 0.5f);
+            rt.sizeDelta = new Vector2(44f, 44f);
+            rt.anchoredPosition = Vector2.zero;
+            minus.onClick.AddListener(() => ChangeQuantity(-1));
+        }
+
+        Button plus = CloneConfirmButton(row, "Quantity Plus", "+");
+        if (plus != null)
+        {
+            RectTransform rt = plus.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(1f, 0.5f);
+            rt.sizeDelta = new Vector2(44f, 44f);
+            rt.anchoredPosition = Vector2.zero;
+            plus.onClick.AddListener(() => ChangeQuantity(1));
+        }
+
+        TextMeshProUGUI source = confirmBtn.GetComponentInChildren<TextMeshProUGUI>(true);
+        GameObject labelGo = new GameObject("Quantity Label", typeof(RectTransform));
+        RectTransform lrt = (RectTransform)labelGo.transform;
+        lrt.SetParent(row, false);
+        lrt.anchorMin = Vector2.zero;
+        lrt.anchorMax = Vector2.one;
+        lrt.offsetMin = new Vector2(50f, 0f);
+        lrt.offsetMax = new Vector2(-50f, 0f);
+
+        TextMeshProUGUI label = labelGo.AddComponent<TextMeshProUGUI>();
+        if (source != null)
+        {
+            label.font = source.font;
+            label.color = source.color;
+        }
+        else
+        {
+            label.color = Color.white;
+        }
+        label.fontSize = 24f;
+        label.fontStyle = FontStyles.Bold;
+        label.alignment = TextAlignmentOptions.Center;
+        label.raycastTarget = false;
+        _quantityLabel = label;
+
+        RefreshQuantityLabel();
+    }
+
+    private Button CloneConfirmButton(Transform parent, string name, string text)
+    {
+        GameObject go = Instantiate(confirmBtn.gameObject, parent, false);
+        go.name = name;
+        // The Spawn button is hidden at Start, so its clone starts hidden too.
+        go.SetActive(true);
+
+        Button button = go.GetComponent<Button>();
+        if (button != null) button.onClick.RemoveAllListeners();
+
+        TextMeshProUGUI label = go.GetComponentInChildren<TextMeshProUGUI>(true);
+        if (label != null)
+        {
+            label.text = text;
+            label.fontSize = 26f;
+        }
+
+        return button;
+    }
+
+    private void ChangeQuantity(int delta)
+    {
+        spawnQuantity = Mathf.Clamp(spawnQuantity + delta, 1, Mathf.Max(1, maxSpawnQuantity));
+        RefreshQuantityLabel();
+    }
+
+    private void RefreshQuantityLabel()
+    {
+        if (_quantityLabel != null) _quantityLabel.text = "Qty " + spawnQuantity;
     }
 
 

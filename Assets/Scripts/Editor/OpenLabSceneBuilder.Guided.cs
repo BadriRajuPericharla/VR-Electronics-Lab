@@ -15,6 +15,8 @@ public static partial class OpenLabSceneBuilder
     private const float GuideCanvasW = 660f;
     private const float GuideCanvasH = 300f;
     private const float GuideScale = 0.00112f;
+    private const float AssistantScale = 0.00156f;
+    private static readonly Color HighlightYellow = new Color(1f, 0.80f, 0.30f, 1f);
 
     // FIXED WORLD PLACEMENT (customisation):
     // Every guided panel AND the shop panel are bolted to fixed world positions measured
@@ -32,6 +34,13 @@ public static partial class OpenLabSceneBuilder
     private const float LeftPanelUp = -0.05f;
     private const float LeftPanelTilt = -4f;
 
+    // Assistant panel is larger and shifted slightly further left so the bigger panel
+    // stays clear of the breadboard's left edge.
+    private const float AssistantForward = 1.55f;
+    private const float AssistantRight = -1.25f;
+    private const float AssistantUp = -0.05f;
+    private const float AssistantTilt = -4f;
+
     // Shop panel = fixed to the player's right, clear of the breadboard and delete bin.
     private const float ShopForward = 1.50f;
     private const float ShopRight = 1.45f;
@@ -45,17 +54,65 @@ public static partial class OpenLabSceneBuilder
     private const float WarningUp = 0.52f;
     private const float WarningTilt = -8f;
 
-    // After Start is clicked, the Start panel (which holds the circuit diagram) stays
-    // visible as a fixed reference: it enlarges slightly and slides backward to this spot,
-    // clear of the left task panel, the breadboard and the shop, where the whole circuit
-    // with its values and terminals is easy to read while building.
-    private const float ReferenceForward = 2.40f;
-    private const float ReferenceRight = -0.40f;
-    private const float ReferenceUp = 0.36f;
-    private const float ReferenceTilt = -5f;
-    private const float StartPanelReferenceScale = 1.15f;
+    // After Start is clicked, the Start panel clears its start text, turns into a clean
+    // whiteboard with only the schematic diagram, then smoothly glides backward to this
+    // fixed spot on the far side of the breadboard (centered on the breadboard, beyond
+    // its far edge and high enough that the breadboard never covers it).
+    private const float ReferenceForward = 4.60f;
+    private const float ReferenceRight = 0.54f;
+    private const float ReferenceUp = 0.22f;
+    private const float ReferenceTilt = -3f;
+    private const float StartPanelReferenceScale = 1.60f;
+    private const float StartPanelMoveDuration = 1.2f;
 
     // ------------------------------------------------------------------ Level01
+
+    /// <summary>
+    /// Rebuilds only Assets/Scenes/Level01.unity with the current guided HUD layout and
+    /// controller wiring. Use this after pulling guided-panel script/builder changes.
+    /// </summary>
+    [MenuItem("OpenLab VR/Rebuild Level01 Guided Scene")]
+    public static void BuildLevel01Only()
+    {
+        Log("Level01-only build started");
+        if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new System.InvalidOperationException("OpenLabBuilder must run in Edit mode. Exit Play mode first.");
+
+        Scene labScene = SceneManager.GetSceneByPath(LabScenePath);
+        bool labWasLoaded = labScene.IsValid() && labScene.isLoaded;
+        if (!labWasLoaded)
+            labScene = EditorSceneManager.OpenScene(LabScenePath, OpenSceneMode.Additive);
+        if (labScene.isDirty)
+            throw new System.InvalidOperationException("The Lab scene has unsaved changes. Save or discard them before rebuilding the guided level.");
+
+        _labScene = labScene;
+        Scene originalActive = SceneManager.GetActiveScene();
+
+        try
+        {
+            PrepareSprites();
+            PrepareMaterials();
+            PrepareMeshes();
+            BuildLevel01Scene();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Log("Level01-only build completed successfully");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError("[OpenLabBuilder] Level01-only build failed: " + e);
+            throw;
+        }
+        finally
+        {
+            if (!labWasLoaded && labScene.IsValid() && labScene.isLoaded)
+                EditorSceneManager.CloseScene(labScene, true);
+            if (originalActive.IsValid() && originalActive.isLoaded)
+                SceneManager.SetActiveScene(originalActive);
+            else if (labScene.IsValid() && labScene.isLoaded)
+                SceneManager.SetActiveScene(labScene);
+        }
+    }
 
     private static void BuildLevel01Scene()
     {
@@ -127,12 +184,12 @@ public static partial class OpenLabSceneBuilder
             }
 
             // ---- Task / Assistant panel: single fixed-position HUD for the whole experiment ----
-            Vector3 panelPos = FixedPanelPosition(cam, LeftPanelForward, LeftPanelRight, LeftPanelUp);
-            Quaternion panelRot = InitialFacingRotation(panelPos, cam, LeftPanelTilt);
+            Vector3 panelPos = FixedPanelPosition(cam, AssistantForward, AssistantRight, AssistantUp);
+            Quaternion panelRot = InitialFacingRotation(panelPos, cam, AssistantTilt);
 
-            Canvas canvas = AddWorldCanvas(scene, "Guided Learning Canvas", cam, GuideCanvasW, GuideCanvasH, GuideScale, panelPos, panelRot, 12);
+            Canvas canvas = AddWorldCanvas(scene, "Guided Learning Canvas", cam, GuideCanvasW, GuideCanvasH, AssistantScale, panelPos, panelRot, 12);
             GameObject panelAnchor = canvas.transform.parent.gameObject;
-            AddWorldBillboard(canvas, cam, LeftPanelTilt);
+            AddWorldBillboard(canvas, cam, AssistantTilt);
 
             // Smooth show/hide for the whole task / assistant panel.
             UIPanelTransition mainTransition = canvas.gameObject.AddComponent<UIPanelTransition>();
@@ -203,7 +260,7 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI warningSeverityLabel;
             TextMeshProUGUI warningTitleLabel;
             TextMeshProUGUI warningBodyLabel;
-            TriangleGraphic warningTriangle;
+            Graphic warningBadge;
             Image warningAccent;
             Button troubleshootButton;
             TextMeshProUGUI troubleshootLabel;
@@ -211,7 +268,7 @@ public static partial class OpenLabSceneBuilder
             GameObject warningAnchor = BuildGuidedWarningPanel(scene, cam,
                 out warningTransition,
                 out warningSeverityLabel, out warningTitleLabel, out warningBodyLabel,
-                out warningTriangle, out warningAccent,
+                out warningBadge, out warningAccent,
                 out troubleshootButton, out troubleshootLabel, out runAnywayButton);
 
             // ---- Fixed-position panels: Start first, Completion on success ----
@@ -219,10 +276,14 @@ public static partial class OpenLabSceneBuilder
             TextMeshProUGUI introLabel;
             TypewriterEffect introTypewriter;
             UIPanelTransition startTransition;
+            GameObject startContentView;
+            GameObject startWhiteboardView;
+            GuidedDiagramHints whiteboardHints;
             GameObject startAnchor = BuildGuidedStartPanel(scene, cam,
-                out startButton, out introLabel, out introTypewriter, out startTransition);
+                out startButton, out introLabel, out introTypewriter, out startTransition,
+                out startContentView, out startWhiteboardView, out whiteboardHints);
 
-            // Fixed spot the Start panel (circuit reference) moves to after Start is clicked.
+            // Fixed spot behind the breadboard the Start whiteboard glides to after Start is clicked.
             GameObject referenceAnchorGo = new GameObject("Guided Reference Anchor");
             SceneManager.MoveGameObjectToScene(referenceAnchorGo, scene);
             Vector3 refPos = FixedPanelPosition(cam, ReferenceForward, ReferenceRight, ReferenceUp);
@@ -245,6 +306,11 @@ public static partial class OpenLabSceneBuilder
             SceneManager.MoveGameObjectToScene(controllerGo, scene);
             GuidedLevelController logic = controllerGo.AddComponent<GuidedLevelController>();
             AudioSource audio = AddUiAudio(controllerGo);
+            GuidedSpeechNarrator narrator = controllerGo.AddComponent<GuidedSpeechNarrator>();
+            SetProp(narrator, "speechEnabled", true);
+            SetProp(narrator, "speakDetails", false);
+            SetProp(narrator, "speechRate", 1f);
+            SetRef(logic, "speechNarrator", narrator);
 
             SetRef(logic, "startPanelRoot", startAnchor);
             SetRef(logic, "startButton", startButton);
@@ -253,8 +319,12 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "startTransition", startTransition);
             SetRef(logic, "startPanelCanvas", startTransition.transform);
             SetRef(logic, "startReferenceAnchor", referenceAnchorGo.transform);
+            SetRef(logic, "startContentView", startContentView);
+            SetRef(logic, "startWhiteboardView", startWhiteboardView);
+            SetRef(logic, "diagramHints", whiteboardHints);
             SetProp(logic, "startPanelReferenceScale", StartPanelReferenceScale);
-            SetString(logic, "introText", "Build this series circuit on the breadboard:");
+            SetProp(logic, "startPanelMoveDuration", StartPanelMoveDuration);
+            SetString(logic, "introText", "Build a series circuit with a 5 V battery, a 330 \u03a9 resistor, an LED and two jumper wires.");
             SetRef(logic, "hubShortcut", FindSceneComponent<HubShortcutController>(scene));
             SetRef(logic, "shopInputHandler", FindSceneComponent<ShopInputHandler>(scene));
             SetRef(logic, "shopUI", FindSceneComponent<ShopUI>(scene));
@@ -278,7 +348,7 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "warningSeverityLabel", warningSeverityLabel);
             SetRef(logic, "warningTitleLabel", warningTitleLabel);
             SetRef(logic, "warningBodyLabel", warningBodyLabel);
-            SetRef(logic, "warningTriangle", warningTriangle);
+            SetRef(logic, "warningBadge", warningBadge);
             SetRef(logic, "warningAccent", warningAccent);
             SetRef(logic, "troubleshootButton", troubleshootButton);
             SetRef(logic, "troubleshootLabel", troubleshootLabel);
@@ -295,7 +365,7 @@ public static partial class OpenLabSceneBuilder
             SetRef(logic, "menuButton", menuButton);
             SetRef(logic, "comingSoonLabel", comingSoonLabel);
             SetProp(logic, "statusCheckInterval", 0.2f);
-            SetProp(logic, "highlightColor", new Color(1f, 0.80f, 0.30f, 1f)); // warm amber = next click
+            SetProp(logic, "highlightColor", HighlightYellow); // warm amber = next click
 
             SetRef(logic, "uiAudio", audio);
             SetRef(logic, "clickClip", LoadClip(SoundsDir + "/UI-Btn_Click.mp3"));
@@ -314,7 +384,8 @@ public static partial class OpenLabSceneBuilder
 
     private static GameObject BuildGuidedStartPanel(Scene scene, Camera cam,
         out Button startButton,
-        out TextMeshProUGUI introLabel, out TypewriterEffect introTypewriter, out UIPanelTransition transition)
+        out TextMeshProUGUI introLabel, out TypewriterEffect introTypewriter, out UIPanelTransition transition,
+        out GameObject startContentView, out GameObject whiteboardView, out GuidedDiagramHints diagramHints)
     {
         Vector3 pos = FixedPanelPosition(cam, LeftPanelForward, LeftPanelRight, LeftPanelUp);
         Quaternion rot = InitialFacingRotation(pos, cam, LeftPanelTilt);
@@ -326,84 +397,162 @@ public static partial class OpenLabSceneBuilder
         SetProp(transition, "deactivateOnHide", true);
 
         Transform cr = canvas.transform;
-        NewImage("Start Panel", cr, 16f, -16f, 828f, 548f, "flat_panel", Color.white, true, false);
 
-        NewText("Overline", cr, 36f, -24f, 788f, 18f, "GUIDED EXPERIMENT 01", 12.5f, ColMuted, TextAlignmentOptions.Center, FontStyles.Bold, false, 0f, 1.5f);
-        NewText("Title", cr, 36f, -42f, 788f, 42f, "Light the LED safely", 29f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        // ---- Start view: simple text and one Start button, no circuit, no skip button ----
+        RectTransform startView = NewRect("Start View", cr, 0f, 0f, 860f, 580f);
+        startContentView = startView.gameObject;
 
-        // Short typewriter line only: every detail lives in the circuit diagram below.
-        introLabel = NewText("Intro Text", cr, 36f, -86f, 788f, 24f,
-            "", 17f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
-        EnableAutoSize(introLabel, 13f, 17.5f);
+        NewImage("Start Panel", startView, 16f, -16f, 828f, 548f, "flat_panel", Color.white, true, false);
+        NewText("Overline", startView, 60f, -104f, 740f, 20f, "GUIDED EXPERIMENT 01", 14f, ColCyan, TextAlignmentOptions.Center, FontStyles.Bold, false, 0f, 1.5f);
+        NewText("Title", startView, 60f, -136f, 740f, 56f, "Light the LED safely", 36f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
+
+        introLabel = NewText("Intro Text", startView, 86f, -224f, 688f, 96f,
+            "", 20f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, true, 2f);
+        EnableAutoSize(introLabel, 15f, 20f);
         introTypewriter = introLabel.gameObject.AddComponent<TypewriterEffect>();
         SetProp(introTypewriter, "charactersPerSecond", 55f);
         SetRef(introTypewriter, "typeClip", LoadClip(SoundsDir + "/UI_Click_Soft.wav"));
         SetProp(introTypewriter, "typeVolume", 0.09f);
 
-        // ---- Circuit diagram card: values, polarity and every connection ----
-        RectTransform card = NewImage("Circuit Card", cr, 36f, -114f, 788f, 340f, "flat_tile", Color.white, true, false).rectTransform;
-        Color wireColor = new Color(1f, 0.72f, 0.30f, 1f);
-        Color plusColor = new Color(1f, 0.50f, 0.40f, 1f);
-        Color minusColor = new Color(0.45f, 0.72f, 1f, 1f);
-        Color terminalInk = new Color(0.06f, 0.08f, 0.10f, 1f);
+        startButton = NewButton("Start Button", startView, 250f, -430f, 360f, 64f, "flat_button", Color.white);
+        TextMeshProUGUI startLabel = NewText("Start Label", startButton.transform, 0f, 0f, 360f, 64f, "Start", 24f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        StretchCenter(startLabel, 64f);
 
-        // Battery 5 V with its + and - terminals.
-        RectTransform batteryBlock = NewImage("Battery Block", card, 20f, -44f, 140f, 204f, "flat_tile_active", Color.white, true, false).rectTransform;
-        NewText("Battery Value", batteryBlock, 6f, -64f, 94f, 40f, "5 V", 27f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
-        NewText("Battery Name", batteryBlock, 6f, -104f, 94f, 20f, "Battery", 14f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        // ---- Whiteboard view: clean white board with only the schematic diagram ----
+        RectTransform whiteboard = NewRect("Whiteboard View", cr, 0f, 0f, 860f, 580f);
+        whiteboardView = whiteboard.gameObject;
 
-        Image plusTerminal = NewImage("Positive Terminal", card, 124f, -62f, 28f, 28f, "solid", plusColor, false, false);
-        NewText("Plus Sign", plusTerminal.transform, 0f, 0f, 28f, 28f, "+", 18f, terminalInk, TextAlignmentOptions.Center, FontStyles.Bold, false);
-        Image minusTerminal = NewImage("Negative Terminal", card, 124f, -198f, 28f, 28f, "solid", minusColor, false, false);
-        NewText("Minus Sign", minusTerminal.transform, 0f, 0f, 28f, 28f, "\u2212", 18f, terminalInk, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        Color boardColor = new Color(0.985f, 0.99f, 0.985f, 1f);
+        Color boardEdge = new Color(0.78f, 0.83f, 0.89f, 1f);
+        RectTransform surface = NewImage("Whiteboard Surface", whiteboard, 16f, -16f, 828f, 548f, "solid", boardColor, false, false).rectTransform;
+        NewImage("Board Border Top", surface, 0f, 0f, 828f, 3f, "solid", boardEdge, false, false);
+        NewImage("Board Border Bottom", surface, 0f, -545f, 828f, 3f, "solid", boardEdge, false, false);
+        NewImage("Board Border Left", surface, 0f, 0f, 3f, 548f, "solid", boardEdge, false, false);
+        NewImage("Board Border Right", surface, 825f, 0f, 3f, 548f, "solid", boardEdge, false, false);
 
-        // Battery + -> jumper wire 1 -> 330 ohm resistor.
-        AddWireSegment(card, 152f, -76f, 250f, -76f, 4f, wireColor);
-        NewText("Wire 1 Label", card, 146f, -58f, 104f, 16f, "Jumper wire 1", 11f, ColAmber, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        // Deep blue marker ink on the white board: high contrast and clean in VR.
+        Color ink = new Color(0.05f, 0.16f, 0.40f, 1f);
+        const float leftX = 112f;
+        const float rightX = 736f;
+        const float topY = -222f;
+        const float bottomY = -420f;
 
-        RectTransform resistorBlock = NewImage("Resistor Block", card, 250f, -46f, 150f, 60f, "flat_tile_active", Color.white, true, false).rectTransform;
-        NewText("Resistor Value", resistorBlock, 0f, -7f, 150f, 30f, "330 \u03a9", 23f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
-        NewText("Resistor Name", resistorBlock, 0f, -35f, 150f, 18f, "Resistor", 12f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        // Main series loop wires.
+        AddSchematicLine(surface, "Wire - Left Branch", leftX, topY, leftX, bottomY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Right Branch", rightX, topY, rightX, bottomY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Top Left", leftX, topY, 226f, topY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Top Middle", 424f, topY, 556f, topY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Top Right", 620f, topY, rightX, topY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Bottom Left", leftX, bottomY, 330f, bottomY, 7f, ink);
+        AddSchematicLine(surface, "Wire - Bottom Right", 408f, bottomY, rightX, bottomY, 7f, ink);
 
-        // Resistor leg and LED anode share one breadboard strip (no wire between them).
-        AddWireSegment(card, 400f, -76f, 490f, -76f, 3f, ColSoft);
-        NewText("Shared Strip Label", card, 400f, -58f, 90f, 16f, "shared strip", 10.5f, ColMuted, TextAlignmentOptions.Center, FontStyles.Normal, false);
+        // Resistor: proper zigzag symbol with value above it.
+        float[] zx = { 226f, 252f, 282f, 312f, 342f, 372f, 398f, 424f };
+        float[] zy = { topY, topY - 26f, topY + 26f, topY - 26f, topY + 26f, topY - 26f, topY + 26f, topY };
+        for (int i = 0; i < zx.Length - 1; i++)
+            AddSchematicLine(surface, "Resistor Zigzag", zx[i], zy[i], zx[i + 1], zy[i + 1], 8f, ink);
+        NewText("Resistor Value", surface, 246f, -150f, 160f, 38f, "330 \u03a9", 30f, ink, TextAlignmentOptions.Center, FontStyles.Bold, false);
 
-        // LED with anode (longer leg, resistor side) and cathode (shorter leg, battery side).
-        RectTransform ledBlock = NewImage("LED Block", card, 490f, -43f, 196f, 66f, "flat_tile_active", Color.white, true, false).rectTransform;
-        NewText("LED Name", ledBlock, 0f, -18f, 196f, 30f, "LED", 22f, ColWhite, TextAlignmentOptions.Center, FontStyles.Bold, false);
-        NewText("Anode Label", card, 440f, -114f, 100f, 38f,
-            "<color=#FFC66B><b>Anode (+)</b></color>\nlonger leg", 11.5f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, true, 1f);
-        NewText("Cathode Label", card, 636f, -114f, 104f, 38f,
-            "<color=#8CC8FF><b>Cathode (\u2212)</b></color>\nshorter leg", 11.5f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, true, 1f);
+        // LED: diode triangle pointing right at its cathode bar, with two light arrows.
+        RectTransform diodeRt = NewRect("LED Diode Body", surface, 0f, 0f, 64f, 60f);
+        diodeRt.pivot = new Vector2(0.5f, 0.5f);
+        diodeRt.anchoredPosition = new Vector2(585f, topY);
+        diodeRt.localRotation = Quaternion.Euler(0f, 0f, -90f);
+        TriangleGraphic diode = diodeRt.gameObject.AddComponent<TriangleGraphic>();
+        diode.color = ink;
+        diode.raycastTarget = false;
+        AddSchematicLine(surface, "LED Cathode Bar", 618f, topY - 32f, 618f, topY + 32f, 8f, ink);
+        AddSchematicArrow(surface, "LED Light Arrow A", 582f, -178f, 626f, -134f, 5f, ink, 16f);
+        AddSchematicArrow(surface, "LED Light Arrow B", 606f, -178f, 650f, -134f, 5f, ink, 16f);
+        NewText("LED Label", surface, 520f, -286f, 150f, 38f, "LED", 30f, ink, TextAlignmentOptions.Center, FontStyles.Bold, false);
 
-        // LED cathode -> jumper wire 2 -> battery -.
-        AddWireSegment(card, 686f, -76f, 750f, -76f, 4f, wireColor);
-        AddWireSegment(card, 750f, -76f, 750f, -212f, 4f, wireColor);
-        AddWireSegment(card, 750f, -212f, 152f, -212f, 4f, wireColor);
-        NewText("Wire 2 Label", card, 340f, -230f, 180f, 18f, "Jumper wire 2", 11f, ColAmber, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        // Battery: two-cell long/short plate symbol, + on the long plate side, - on the short side.
+        AddSchematicLine(surface, "Battery Plate + A", 330f, bottomY - 36f, 330f, bottomY + 36f, 6f, ink);
+        AddSchematicLine(surface, "Battery Plate - A", 356f, bottomY - 18f, 356f, bottomY + 18f, 10f, ink);
+        AddSchematicLine(surface, "Battery Plate + B", 382f, bottomY - 36f, 382f, bottomY + 36f, 6f, ink);
+        AddSchematicLine(surface, "Battery Plate - B", 408f, bottomY - 18f, 408f, bottomY + 18f, 10f, ink);
+        NewText("Battery Plus Sign", surface, 290f, -386f, 28f, 28f, "+", 26f, ink, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        NewText("Battery Minus Sign", surface, 420f, -386f, 28f, 28f, "\u2212", 26f, ink, TextAlignmentOptions.Center, FontStyles.Bold, false);
+        NewText("Battery Value", surface, 310f, -462f, 130f, 38f, "5 V", 30f, ink, TextAlignmentOptions.Center, FontStyles.Bold, false);
 
-        NewText("Circuit Tip", card, 24f, -264f, 740f, 58f,
-            "LED longer leg = anode (+) \u2192 connects to the resistor side.\n" +
-            "LED shorter leg = cathode (\u2212) \u2192 connects to battery \u2212 with jumper wire 2.",
-            13.5f, ColSoft, TextAlignmentOptions.Center, FontStyles.Normal, true, 2f);
+        // Yellow terminal dots (same yellow as the guided button highlight). They are
+        // toggled by GuidedDiagramHints at runtime to show which terminals to place or
+        // connect for the current step.
+        RectTransform batteryPositiveDot = AddTerminalHintDot(surface, "Hint Dot - Battery +", 330f, bottomY, HighlightYellow);
+        RectTransform batteryNegativeDot = AddTerminalHintDot(surface, "Hint Dot - Battery -", 408f, bottomY, HighlightYellow);
+        RectTransform resistorOuterDot = AddTerminalHintDot(surface, "Hint Dot - Resistor Outer", 226f, topY, HighlightYellow);
+        RectTransform resistorInnerDot = AddTerminalHintDot(surface, "Hint Dot - Resistor Inner", 424f, topY, HighlightYellow);
+        RectTransform ledAnodeDot = AddTerminalHintDot(surface, "Hint Dot - LED Anode", 556f, topY, HighlightYellow);
+        RectTransform ledCathodeDot = AddTerminalHintDot(surface, "Hint Dot - LED Cathode", 618f, topY, HighlightYellow);
 
-        startButton = NewButton("Start Button", cr, 260f, -484f, 340f, 58f, "flat_button", Color.white);
-        TextMeshProUGUI startLabel = NewText("Start Label", startButton.transform, 0f, 0f, 340f, 58f, "Start", 22f, ColWhite, TextAlignmentOptions.Center, FontStyles.Normal, false);
-        StretchCenter(startLabel, 58f);
+        diagramHints = whiteboard.gameObject.AddComponent<GuidedDiagramHints>();
+        SetRef(diagramHints, "batteryPositive", batteryPositiveDot);
+        SetRef(diagramHints, "batteryNegative", batteryNegativeDot);
+        SetRef(diagramHints, "resistorOuter", resistorOuterDot);
+        SetRef(diagramHints, "resistorInner", resistorInnerDot);
+        SetRef(diagramHints, "ledAnode", ledAnodeDot);
+        SetRef(diagramHints, "ledCathode", ledCathodeDot);
+        SetProp(diagramHints, "color", HighlightYellow);
 
+        whiteboard.gameObject.SetActive(false);
         return anchor;
     }
 
-    // Draws a straight wire segment between two points in a panel's top-left UI
-    // coordinates (x = right, y = up; y is negative going down the panel).
-    private static void AddWireSegment(Transform parent, float x1, float y1, float x2, float y2, float thickness, Color color)
+    private static RectTransform AddTerminalHintDot(Transform parent, string name, float x, float y, Color color)
     {
-        float xMin = Mathf.Min(x1, x2) - thickness * 0.5f;
-        float xMax = Mathf.Max(x1, x2) + thickness * 0.5f;
-        float yMax = Mathf.Max(y1, y2) + thickness * 0.5f;
-        float yMin = Mathf.Min(y1, y2) - thickness * 0.5f;
-        NewImage("Wire Segment", parent, xMin, yMax, xMax - xMin, yMax - yMin, "solid", color, false, false);
+        RectTransform root = NewRect(name, parent, x, y, 44f, 44f);
+        root.pivot = new Vector2(0.5f, 0.5f);
+        root.anchoredPosition = new Vector2(x, y);
+
+        NewImage("Glow", root, 0f, 0f, 44f, 44f, "glow_soft", new Color(color.r, color.g, color.b, 0.42f), false, false);
+
+        RectTransform coreRt = NewRect("Core", root, 13f, -13f, 18f, 18f);
+        CircleGraphic core = coreRt.gameObject.AddComponent<CircleGraphic>();
+        core.color = color;
+        core.raycastTarget = false;
+
+        root.gameObject.SetActive(false);
+        return root;
+    }
+
+    // Draws a straight schematic line segment between two points in a panel's top-left UI
+    // coordinates (x = right, y = negative going down). Rotates the segment to fit.
+    private static Image AddSchematicLine(Transform parent, string name, float x1, float y1, float x2, float y2, float thickness, Color color)
+    {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float length = Mathf.Max(0.01f, Mathf.Sqrt(dx * dx + dy * dy));
+        Vector2 midpoint = new Vector2((x1 + x2) * 0.5f, (y1 + y2) * 0.5f);
+        RectTransform rt = NewRect(name, parent, midpoint.x, midpoint.y, length, thickness);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = midpoint;
+        rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dy, dx) * Mathf.Rad2Deg);
+
+        Image img = rt.gameObject.AddComponent<Image>();
+        img.sprite = LoadSprite("solid");
+        img.color = color;
+        img.type = Image.Type.Simple;
+        img.raycastTarget = false;
+        return img;
+    }
+
+    private static void AddSchematicArrow(Transform parent, string name, float x1, float y1, float x2, float y2, float thickness, Color color, float headLength)
+    {
+        AddSchematicLine(parent, name + " Shaft", x1, y1, x2, y2, thickness, color);
+
+        Vector2 delta = new Vector2(x2 - x1, y2 - y1);
+        Vector2 dir = delta.normalized;
+        Vector2 back = -dir;
+        const float barbAngle = 26f * Mathf.Deg2Rad;
+        Vector2 barbA = new Vector2(
+            back.x * Mathf.Cos(barbAngle) - back.y * Mathf.Sin(barbAngle),
+            back.x * Mathf.Sin(barbAngle) + back.y * Mathf.Cos(barbAngle)) * headLength;
+        Vector2 barbB = new Vector2(
+            back.x * Mathf.Cos(-barbAngle) - back.y * Mathf.Sin(-barbAngle),
+            back.x * Mathf.Sin(-barbAngle) + back.y * Mathf.Cos(-barbAngle)) * headLength;
+
+        AddSchematicLine(parent, name + " Barb A", x2, y2, x2 + barbA.x, y2 + barbA.y, thickness, color);
+        AddSchematicLine(parent, name + " Barb B", x2, y2, x2 + barbB.x, y2 + barbB.y, thickness, color);
     }
 
     private static GameObject BuildGuidedCompletionPanel(Scene scene, Camera cam,
@@ -450,7 +599,7 @@ public static partial class OpenLabSceneBuilder
     private static GameObject BuildGuidedWarningPanel(Scene scene, Camera cam,
         out UIPanelTransition transition,
         out TextMeshProUGUI severityLabel, out TextMeshProUGUI titleLabel, out TextMeshProUGUI bodyLabel,
-        out TriangleGraphic triangle, out Image accent,
+        out Graphic badge, out Image accent,
         out Button troubleshootButton, out TextMeshProUGUI troubleshootLabel, out Button runAnywayButton)
     {
         Vector3 pos = FixedPanelPosition(cam, WarningForward, WarningRight, WarningUp);
@@ -471,16 +620,20 @@ public static partial class OpenLabSceneBuilder
         NewImage("Warning Panel", cr, 16f, -16f, 628f, 268f, "flat_panel", Color.white, true, false);
         accent = NewImage("Risk Accent", cr, 16f, -16f, 6f, 268f, "solid", ColAmber, false, false);
 
-        // Colour-coded risk triangle drawn as a UI mesh graphic.
-        RectTransform triangleRt = NewRect("Warning Triangle", cr, 40f, -34f, 104f, 96f);
-        triangle = triangleRt.gameObject.AddComponent<TriangleGraphic>();
-        triangle.color = ColAmber;
-        triangle.raycastTarget = false;
+        // Round risk badge with an exclamation mark — flat lab UI style, coloured by risk.
+        RectTransform badgeRt = NewRect("Warning Badge", cr, 40f, -30f, 84f, 84f);
+        CircleGraphic badgeCircle = badgeRt.gameObject.AddComponent<CircleGraphic>();
+        badgeCircle.color = ColAmber;
+        badgeCircle.raycastTarget = false;
+        badge = badgeCircle;
 
-        severityLabel = NewText("Severity", cr, 166f, -34f, 440f, 18f, "MEDIUM RISK", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
-        titleLabel = NewText("Warning Title", cr, 166f, -54f, 440f, 36f, "LED is reversed", 24f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
-        bodyLabel = NewText("Warning Body", cr, 166f, -96f, 440f, 88f, "", 17f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
-        EnableAutoSize(bodyLabel, 12.5f, 17f);
+        NewText("Badge Glyph", badgeRt, 0f, 0f, 84f, 84f, "!", 56f, new Color(0.06f, 0.08f, 0.10f, 1f),
+            TextAlignmentOptions.Center, FontStyles.Bold, false);
+
+        severityLabel = NewText("Severity", cr, 146f, -34f, 448f, 18f, "MEDIUM RISK", 13f, ColAmber, TextAlignmentOptions.TopLeft, FontStyles.Bold, false, 0f, 1.5f);
+        titleLabel = NewText("Warning Title", cr, 146f, -56f, 448f, 34f, "LED is reversed", 22f, ColWhite, TextAlignmentOptions.TopLeft, FontStyles.Bold, false);
+        bodyLabel = NewText("Warning Body", cr, 146f, -96f, 448f, 88f, "", 15.5f, ColSoft, TextAlignmentOptions.TopLeft, FontStyles.Normal, true, 2f);
+        EnableAutoSize(bodyLabel, 11.5f, 15.5f);
 
         AddDivider(cr, 40f, -204f, 580f, 1.5f, panelLine);
 

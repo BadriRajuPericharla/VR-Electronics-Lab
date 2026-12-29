@@ -33,6 +33,24 @@ public class CapacitorComponent : CircuitComponent
     [Tooltip("Stress recovered per second once the voltage is back in the safe range.")]
     public float coolPerSecond = 0.35f;
 
+    [Tooltip("Safe charge / discharge current for a 10 uF can (A). Scales with the square root of capacitance: " +
+             "10 uF -> 20 mA, 100 uF -> 63 mA, 1000 uF -> 200 mA.")]
+    public float safeCurrentAt10uF = 0.02f;
+
+    [Tooltip("Stress gained per second for every 1x the safe current it is over.")]
+    public float overcurrentStressPerSecond = 1f;
+
+    /// <summary>Current limit scaled with the can size (~20 mA at 10 uF up to ~200 mA at 1000 uF).</summary>
+    public float MaxSafeCurrent
+    {
+        get
+        {
+            float baseCurrent = safeCurrentAt10uF > 0f ? safeCurrentAt10uF : 0.02f;
+            float scale = capacitance > 0f ? Mathf.Sqrt(capacitance / 0.00001f) : 1f;
+            return Mathf.Clamp(baseCurrent * scale, 0.005f, 0.5f);
+        }
+    }
+
     [Header("Failure State (read only)")]
     [Tooltip("0 = healthy, 1 = about to burst. Drives swelling, heat and venting visuals.")]
     [Range(0f, 1f)] public float stress = 0f;
@@ -93,6 +111,12 @@ public class CapacitorComponent : CircuitComponent
 
         if (coolPerSecond <= 0f)
             coolPerSecond = 0.35f;
+
+        if (safeCurrentAt10uF <= 0f)
+            safeCurrentAt10uF = 0.02f;
+
+        if (overcurrentStressPerSecond <= 0f)
+            overcurrentStressPerSecond = 1f;
     }
 
     private void Update()
@@ -109,17 +133,21 @@ public class CapacitorComponent : CircuitComponent
         {
             if (voltage > ratedVoltage && ratedVoltage > 0f)
             {
-                // Electrolyte breaks down once the dielectric is overstressed;
-                // 50 V on a 25 V can reaches full stress in about a second.
+                // Above the printed voltage rating the electrolyte breaks down.
                 rate = (voltage / ratedVoltage - 1f) * overvoltageStressPerSecond;
                 cause = "overvoltage";
             }
-            else if (voltage < -reverseVoltageLimit)
+            else
             {
-                // A polarized electrolytic heats and gasses up when forced
-                // backwards, even at low voltage (e.g. 5 V reversed).
-                rate = (-voltage - reverseVoltageLimit) * reverseStressPerVoltPerSecond;
-                cause = "reverse polarity";
+                // A real capacitor is not harmed by charging to a safe voltage through a
+                // resistor — only when the current goes past what its plates can carry.
+                float maxSafe = MaxSafeCurrent;
+                float magnitude = Mathf.Abs(current);
+                if (magnitude > maxSafe)
+                {
+                    rate = (magnitude / maxSafe - 1f) * overcurrentStressPerSecond;
+                    cause = "overcurrent";
+                }
             }
         }
 
@@ -292,7 +320,7 @@ public class CapacitorComponent : CircuitComponent
     [ContextMenu("Simulate Failure")]
     public void SimulateFailure()
     {
-        Fail(voltage > 0f ? "overvoltage" : "reverse polarity");
+        Fail("overcurrent");
     }
 
     private void Fail(string cause)
@@ -303,6 +331,7 @@ public class CapacitorComponent : CircuitComponent
         stress = 1f;
 
         float failVoltage = voltage;
+        float failCurrent = current;
         V_prev = 0f;
         current = 0f;
         charge = 0f;
@@ -314,9 +343,10 @@ public class CapacitorComponent : CircuitComponent
         {
             detail = $"overvoltage ({failVoltage:F1} V across a {ratedVoltage:F0} V rated capacitor)";
         }
-        else if (cause == "reverse polarity")
+        else if (cause == "overcurrent")
         {
-            detail = $"reverse polarity ({failVoltage:F1} V across a polarized capacitor)";
+            float maxSafe = MaxSafeCurrent;
+            detail = $"overcurrent ({failCurrent * 1000f:F0} mA over the {maxSafe * 1000f:F0} mA limit)";
         }
         else
         {

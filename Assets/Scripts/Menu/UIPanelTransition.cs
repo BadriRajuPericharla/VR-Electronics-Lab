@@ -21,7 +21,7 @@ public class UIPanelTransition : MonoBehaviour
     [Tooltip("World-space distance the panel slides in from (relative to its anchor).")]
     [SerializeField] private Vector3 slideOffset = new Vector3(0f, -0.04f, 0f);
     [Tooltip("Optional scale pop at the end of the show animation (1 = none).")]
-    [SerializeField] private float showScale = 1.015f;
+    [SerializeField] private float showScale = 1f;
     [Tooltip("When true, the object deactivates itself after the hide animation.")]
     [SerializeField] private bool deactivateOnHide = true;
 
