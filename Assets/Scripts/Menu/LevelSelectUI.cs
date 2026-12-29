@@ -34,6 +34,10 @@ public class LevelSelectUI : MonoBehaviour
 
     private void Awake()
     {
+        // Tilt the experiment-select panel slightly toward the player and keep it facing them.
+        // Positive pitch leans the top edge away from the player (backward tilt).
+        WorldBillboard.AttachToAnchor("LevelSelectCanvas Anchor", 6f);
+
         if (toastLabel != null && keepToastVisible && !string.IsNullOrEmpty(idleToastText))
             toastLabel.text = idleToastText;
         if (toastObject != null)

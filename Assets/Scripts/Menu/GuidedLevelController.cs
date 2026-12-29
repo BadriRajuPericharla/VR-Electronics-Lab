@@ -34,9 +34,12 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private UIPanelTransition startTransition;
     [SerializeField] private Transform startPanelCanvas;
     [SerializeField] private Transform startReferenceAnchor;
-    [SerializeField] private float startPanelReferenceScale = 1.15f;
-    [SerializeField] private float startPanelMoveDuration = 0.7f;
-    [SerializeField] private string introText = "Build this series circuit on the breadboard:";
+    [SerializeField] private GameObject startContentView;
+    [SerializeField] private GameObject startWhiteboardView;
+    [SerializeField] private GuidedDiagramHints diagramHints;
+    [SerializeField] private float startPanelReferenceScale = 1.60f;
+    [SerializeField] private float startPanelMoveDuration = 1.2f;
+    [SerializeField] private string introText = "Build a series circuit with a 5 V battery, a 330 \u03a9 resistor, an LED and two jumper wires.";
 
     [Header("Task / Assistant Panel")]
     [SerializeField] private GameObject mainPanelRoot;
@@ -61,7 +64,7 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private TextMeshProUGUI warningSeverityLabel;
     [SerializeField] private TextMeshProUGUI warningTitleLabel;
     [SerializeField] private TextMeshProUGUI warningBodyLabel;
-    [SerializeField] private TriangleGraphic warningTriangle;
+    [SerializeField] private Graphic warningBadge;
     [SerializeField] private Image warningAccent;
     [SerializeField] private Button troubleshootButton;
     [SerializeField] private TextMeshProUGUI troubleshootLabel;
@@ -97,14 +100,35 @@ public class GuidedLevelController : MonoBehaviour
     [SerializeField] private AudioClip completeClip;
     [SerializeField] private AudioClip lockedClip;
 
+    [Header("Speech Narration")]
+    [SerializeField] private GuidedSpeechNarrator speechNarrator;
+
+    [Header("Panel Positioning (player side)")]
+    [SerializeField] private float assistantSideForward = 1.55f;
+    [SerializeField] private float assistantSideRight = -1.20f;
+    [SerializeField] private float assistantSideUp = -0.05f;
+    [SerializeField] private float shopSideForward = 1.50f;
+    [SerializeField] private float shopSideRight = 1.40f;
+    [SerializeField] private float shopSideUp = -0.05f;
+    [SerializeField] private float warningFrontForward = 1.60f;
+    [SerializeField] private float warningFrontUp = 0.22f;
+    [SerializeField] private float panelSlideDuration = 0.55f;
+
     private enum PanelView { Instructions, Outcome }
-    private enum WarningKind { None, Reversed, Overcurrent }
-    private enum OutcomeKind { StayedOff, Blown }
+    private enum WarningKind { None, Reversed, Overcurrent, ResistorOverload, CapacitorOvervoltage, CapacitorOvercurrent, ShortCircuit }
+    private enum OutcomeKind { StayedOff, Blown, ResistorBurned, CapacitorBurst, ShortCircuit }
 
     private readonly GuidedInstructionEngine _engine = new GuidedInstructionEngine();
     private CircuitSolver _solver;
     private ShopUI _shopUiCache;
+    private PanelSideFollower _assistantFollower;
+    private PanelSideFollower _shopFollower;
+    private PanelSideFollower _warningFollower;
+    private int _lastStepIndex = -1;
+    private bool _shopWasOpen;
     private bool _started;
+    private bool _startMoveDone;
+    private float _startRequestedAt = -1f;
     private bool _instructionsVisible = true;
     private PanelView _currentView = (PanelView)(-1);
     private CanvasGroup _instructionsGroup;
@@ -149,8 +173,15 @@ public class GuidedLevelController : MonoBehaviour
         ResolveSolver();
         if (_solver != null) _solver.suppressLedBurnout = true;
 
+        // Older saved Level01 scenes can miss the reference anchor / canvas refs after
+        // builder updates. Resolve them by name so Start never leaves its panel covering
+        // the task panel.
+        ResolveStartReferences();
+
         _shopUiCache = shopUI != null ? shopUI : FindAnyObjectByType<ShopUI>();
         if (_shopUiCache != null) _shopUiCache.StateChanged += OnShopStateChanged;
+
+        SetupPanelFollowers();
 
         if (instructionsView != null) _instructionsGroup = EnsureGroup(instructionsView);
         if (outcomeView != null) _outcomeGroup = EnsureGroup(outcomeView);
@@ -174,6 +205,9 @@ public class GuidedLevelController : MonoBehaviour
         if (completionPanelRoot != null) completionPanelRoot.SetActive(false);
         if (warningPanelRoot != null) warningPanelRoot.SetActive(false);
         if (startPanelRoot != null) startPanelRoot.SetActive(true);
+        if (startContentView != null) startContentView.SetActive(true);
+        if (startWhiteboardView != null) startWhiteboardView.SetActive(false);
+        if (diagramHints != null) diagramHints.Apply(GuidedDiagramHint.None);
         if (startTransition != null) startTransition.ShowInstant();
 
         ApplyInstructionsState();
@@ -202,6 +236,7 @@ public class GuidedLevelController : MonoBehaviour
         if (menuButton != null) menuButton.onClick.RemoveListener(OnMenuClicked);
 
         ClearGuidedHighlights();
+        if (speechNarrator != null) speechNarrator.Stop();
         if (_solver != null) _solver.suppressLedBurnout = false;
     }
 
@@ -210,6 +245,65 @@ public class GuidedLevelController : MonoBehaviour
         CanvasGroup group = go.GetComponent<CanvasGroup>();
         if (group == null) group = go.AddComponent<CanvasGroup>();
         return group;
+    }
+
+    private void ResolveStartReferences()
+    {
+        if (startPanelRoot == null)
+        {
+            GameObject rootGo = GameObject.Find("Guided Start Canvas Anchor");
+            if (rootGo != null) startPanelRoot = rootGo;
+        }
+
+        if (startPanelCanvas == null)
+        {
+            if (startTransition != null) startPanelCanvas = startTransition.transform;
+            else if (startPanelRoot != null)
+            {
+                Canvas canvas = startPanelRoot.GetComponentInChildren<Canvas>(true);
+                if (canvas != null) startPanelCanvas = canvas.transform;
+            }
+        }
+
+        if (startReferenceAnchor == null)
+        {
+            GameObject referenceGo = GameObject.Find("Guided Reference Anchor");
+            if (referenceGo != null) startReferenceAnchor = referenceGo.transform;
+        }
+
+        if (startContentView == null && startPanelRoot != null)
+        {
+            Transform startView = FindDeepChild(startPanelRoot.transform, "Start View");
+            if (startView != null) startContentView = startView.gameObject;
+        }
+
+        if (startWhiteboardView == null && startPanelRoot != null)
+        {
+            Transform boardView = FindDeepChild(startPanelRoot.transform, "Whiteboard View");
+            if (boardView != null) startWhiteboardView = boardView.gameObject;
+        }
+
+        if (diagramHints == null && startWhiteboardView != null)
+            diagramHints = startWhiteboardView.GetComponentInChildren<GuidedDiagramHints>(true);
+    }
+
+    private GuidedSpeechNarrator ResolveSpeechNarrator()
+    {
+        if (speechNarrator == null)
+        {
+            speechNarrator = GetComponent<GuidedSpeechNarrator>();
+            if (speechNarrator == null) speechNarrator = gameObject.AddComponent<GuidedSpeechNarrator>();
+        }
+        return speechNarrator;
+    }
+
+    private static Transform FindDeepChild(Transform parent, string childName)
+    {
+        foreach (Transform child in parent.GetComponentsInChildren<Transform>(true))
+        {
+            if (child != null && child.name == childName) return child;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ gating
@@ -253,22 +347,45 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_started) return;
         _started = true;
+        _startRequestedAt = Time.unscaledTime;
         PlayClick();
 
         if (introTypewriter != null) introTypewriter.Skip();
 
-        // The Start panel stays as the fixed circuit reference: hide the button,
-        // enlarge the panel a little and slide it backward out of the task panel's way.
+        // The Start panel becomes the clean whiteboard reference: clear the simple start
+        // content, show only the schematic diagram, then enlarge and glide backward to
+        // the fixed spot behind the breadboard (clear of the task panel and the parts).
         if (startButton != null) startButton.gameObject.SetActive(false);
-        if (startPanelRoot != null && startReferenceAnchor != null && startPanelCanvas != null)
-            StartCoroutine(MoveStartPanelToReference());
+        if (startContentView != null) startContentView.SetActive(false);
+        if (startWhiteboardView != null) startWhiteboardView.SetActive(true);
 
+        bool movingPanel = startPanelRoot != null && startReferenceAnchor != null && startPanelCanvas != null;
+        if (movingPanel)
+        {
+            _startMoveDone = false;
+            StartCoroutine(MoveStartPanelToReference());
+        }
+        else
+        {
+            // No reference spot (for example a stale scene): never leave the Start panel
+            // sitting over the task panel. Hide it so the experiment UI is visible.
+            if (startTransition != null) startTransition.Hide();
+            else if (startPanelRoot != null) startPanelRoot.SetActive(false);
+            ShowMainPanelAfterStart();
+        }
+
+        // Let the player look around and use the shop straight away while the whiteboard glides back.
+        ApplyPostStartGating();
+    }
+
+    private void ShowMainPanelAfterStart()
+    {
+        if (_startMoveDone) return;
+        _startMoveDone = true;
         if (mainPanelRoot != null) mainPanelRoot.SetActive(true);
         if (mainTransition != null) mainTransition.Show();
-
-        ApplyPostStartGating();
-
         _timer = 0f;
+        _evaluateRequested = true;
         RefreshInstructions();
     }
 
@@ -284,33 +401,60 @@ public class GuidedLevelController : MonoBehaviour
         float duration = Mathf.Max(0.01f, startPanelMoveDuration);
         float t = 0f;
 
-        // WorldBillboard on the anchor keeps turning the panel toward the player in
-        // LateUpdate, so this only animates the fixed position and the panel size.
-        while (t < duration)
+        try
         {
-            if (startPanelRoot == null || !startPanelRoot.activeInHierarchy) yield break;
+            // WorldBillboard on the anchor keeps turning the panel toward the player in
+            // LateUpdate, so this only animates the fixed position and the panel size.
+            while (t < duration)
+            {
+                if (startPanelRoot == null || !startPanelRoot.activeInHierarchy) break;
 
-            t += Time.unscaledDeltaTime;
-            float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
-            anchor.position = Vector3.Lerp(fromPos, toPos, k);
-            startPanelCanvas.localScale = baseScale * Mathf.Lerp(1f, targetScale, k);
-            yield return null;
+                t += Time.unscaledDeltaTime;
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
+                anchor.position = Vector3.Lerp(fromPos, toPos, k);
+                startPanelCanvas.localScale = baseScale * Mathf.Lerp(1f, targetScale, k);
+                yield return null;
+            }
+
+            if (anchor != null) anchor.position = toPos;
+            if (startPanelCanvas != null) startPanelCanvas.localScale = baseScale * targetScale;
         }
-
-        if (anchor != null) anchor.position = toPos;
-        if (startPanelCanvas != null) startPanelCanvas.localScale = baseScale * targetScale;
+        finally
+        {
+            // Reveal the assistant panel once the whiteboard has settled at the back.
+            // The finally block guarantees the panel still appears when the glide is
+            // interrupted for any reason, so the experiment can never get stuck on
+            // the start panel.
+            ShowMainPanelAfterStart();
+        }
     }
 
     // ------------------------------------------------------------------ update loop
 
     private void Update()
     {
-        if (!_started) return;
+        // Keyboard fallback so the experiment can also be started from the editor or a
+        // keyboard-connected PC build without a pointer ray click.
+        if (!_started)
+        {
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+                OnStartClicked();
+            return;
+        }
 
         if (Input.GetKeyDown(KeyCode.Escape) && !_leaving)
         {
             OnBackClicked();
             return;
+        }
+
+        if (!_startMoveDone)
+        {
+            // Safety net: the assistant panel must never stay hidden if the glide-back
+            // coroutine did not complete on its own.
+            if (Time.unscaledTime - _startRequestedAt < Mathf.Max(0.15f, startPanelMoveDuration) + 1.0f)
+                return;
+            ShowMainPanelAfterStart();
         }
 
         if (_completed || _leaving) return;
@@ -329,6 +473,54 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_started && !_completed && !_leaving)
             _evaluateRequested = true;
+
+        // When the shop opens, slide it to the player's right side.
+        bool open = _shopUiCache != null && _shopUiCache.IsOpen;
+        if (open && !_shopWasOpen && _shopFollower != null)
+            _shopFollower.MoveToPlayerSide();
+        _shopWasOpen = open;
+    }
+
+    private void SetupPanelFollowers()
+    {
+        if (mainPanelRoot != null)
+        {
+            _assistantFollower = mainPanelRoot.GetComponent<PanelSideFollower>();
+            if (_assistantFollower == null) _assistantFollower = mainPanelRoot.AddComponent<PanelSideFollower>();
+            _assistantFollower.Configure(null, assistantSideForward, assistantSideRight, assistantSideUp, panelSlideDuration);
+        }
+
+        Transform shopAnchor = FindShopAnchor();
+        if (shopAnchor != null)
+        {
+            _shopFollower = shopAnchor.GetComponent<PanelSideFollower>();
+            if (_shopFollower == null) _shopFollower = shopAnchor.gameObject.AddComponent<PanelSideFollower>();
+            _shopFollower.Configure(null, shopSideForward, shopSideRight, shopSideUp, panelSlideDuration);
+        }
+
+        if (warningPanelRoot != null)
+        {
+            _warningFollower = warningPanelRoot.GetComponent<PanelSideFollower>();
+            if (_warningFollower == null) _warningFollower = warningPanelRoot.AddComponent<PanelSideFollower>();
+            _warningFollower.Configure(null, warningFrontForward, 0f, warningFrontUp, panelSlideDuration);
+        }
+    }
+
+    private Transform FindShopAnchor()
+    {
+        // Walk up from the shop UI until the anchor that carries the WorldBillboard.
+        if (_shopUiCache != null)
+        {
+            Transform t = _shopUiCache.transform;
+            while (t != null)
+            {
+                if (t.GetComponent<WorldBillboard>() != null) return t;
+                t = t.parent;
+            }
+        }
+
+        GameObject anchorGo = GameObject.Find("Shop Canvas Anchor");
+        return anchorGo != null ? anchorGo.transform : null;
     }
 
     private CircuitSolver ResolveSolver()
@@ -360,6 +552,16 @@ public class GuidedLevelController : MonoBehaviour
         PlayClick();
         _instructionsVisible = !_instructionsVisible;
         ApplyInstructionsState();
+
+        if (!_instructionsVisible)
+        {
+            if (speechNarrator != null) speechNarrator.Stop();
+        }
+        else
+        {
+            GuidedSpeechNarrator narrator = ResolveSpeechNarrator();
+            if (narrator != null) narrator.Speak(_lastTaskText, _lastDetailText);
+        }
     }
 
     private void ApplyInstructionsState()
@@ -393,19 +595,29 @@ public class GuidedLevelController : MonoBehaviour
         int activeIndex = Mathf.Clamp(snapshot.StepIndex, 0, stepCount - 1);
         UpdateProgress("STEP " + (activeIndex + 1) + " OF " + stepCount);
 
+        // Whenever the step changes, glide the assistant panel to the player's left side.
+        if (activeIndex != _lastStepIndex)
+        {
+            _lastStepIndex = activeIndex;
+            if (_assistantFollower != null) _assistantFollower.MoveToPlayerSide();
+        }
+
         ApplyShopGuidance(snapshot);
+        if (diagramHints != null) diagramHints.Apply(snapshot.DiagramHint);
     }
 
     private void ApplyTaskText(string main, string detail)
     {
         main = main ?? "";
         detail = detail ?? "";
+        bool changed = false;
 
         if (taskInstructionLabel != null && main != _lastTaskText)
         {
             _lastTaskText = main;
             if (taskTypewriter != null) taskTypewriter.Play(main);
             else taskInstructionLabel.text = main;
+            changed = true;
         }
 
         if (taskDetailLabel != null && detail != _lastDetailText)
@@ -413,6 +625,13 @@ public class GuidedLevelController : MonoBehaviour
             _lastDetailText = detail;
             if (taskDetailTypewriter != null) taskDetailTypewriter.Play(detail);
             else taskDetailLabel.text = detail;
+            changed = true;
+        }
+
+        if (changed && _instructionsVisible && !_completed && !_leaving)
+        {
+            GuidedSpeechNarrator narrator = ResolveSpeechNarrator();
+            if (narrator != null) narrator.Speak(main, detail);
         }
     }
 
@@ -542,6 +761,7 @@ public class GuidedLevelController : MonoBehaviour
             if (_highlights[i].highlight != null) Destroy(_highlights[i].highlight.gameObject);
         }
         _highlights.Clear();
+        if (diagramHints != null) diagramHints.Apply(GuidedDiagramHint.None);
     }
 
     // ------------------------------------------------------------------ view switching (smooth)
@@ -626,33 +846,107 @@ public class GuidedLevelController : MonoBehaviour
         ApplyInstructionsState();
         SetView(PanelView.Instructions);
 
-        if (kind == WarningKind.Reversed)
+        switch (kind)
         {
-            ApplyTaskText(
-                "Troubleshooting: turn the reversed LED around.",
-                "1. Hold the trigger on the LED for 1.5 seconds to pull it out. " +
-                "2. Flip it: the longer leg (anode) must share a strip with a resistor leg (resistor side); the shorter leg (cathode) goes to the battery - side. " +
-                "3. Push both legs into the same two free strips. The warning clears as soon as current can flow.");
-        }
-        else
-        {
-            ApplyTaskText(
-                "Troubleshooting: put the 330 \u03a9 resistor in series with the LED.",
-                "1. Lift the battery off the board to cut power. " +
-                "2. Check: battery + \u2192 wire \u2192 resistor leg 1; resistor leg 2 shares a strip with the LED's longer leg (anode); LED's shorter leg (cathode) \u2192 wire \u2192 battery -. " +
-                "3. Not 330 \u03a9? Hold the trigger on the resistor for 1.5 s, bin it, and buy a 330 \u03a9 resistor in the shop. " +
-                "4. Put the battery back on a free flat strip. 330 \u03a9 keeps the current near 9 mA (limit 20 mA).");
+            case WarningKind.Reversed:
+                ApplyTaskText(
+                    "Pull the LED out.",
+                    "Hold trigger 1.5 s. Turn it so the long leg shares the resistor strip. Push both legs back in.");
+                break;
+
+            case WarningKind.Overcurrent:
+                ApplyTaskText(
+                    "Lift the battery off.",
+                    "Check wire, resistor, and LED order. Replace wrong resistor, then return battery.");
+                break;
+
+            case WarningKind.ResistorOverload:
+                ApplyTaskText(
+                    "Use a 330 ohm resistor.",
+                    "Lift the battery off first, then swap the resistor in series with the LED.");
+                break;
+
+            case WarningKind.CapacitorOvervoltage:
+            case WarningKind.CapacitorOvercurrent:
+                ApplyTaskText(
+                    "Take the capacitor out.",
+                    "This experiment does not use a capacitor. Throw it in the red delete bin.");
+                break;
+
+            case WarningKind.ShortCircuit:
+                ApplyTaskText(
+                    "Remove the shortcut.",
+                    "Never link battery plus straight to battery minus - put a part or resistor in the path.");
+                break;
         }
         UpdateProgress("TROUBLESHOOTING");
+        if (diagramHints != null) diagramHints.Apply(GuidedDiagramHint.None);
     }
 
     private void ShowWarning(WarningKind kind, LEDComponent led)
     {
-        bool high = kind == WarningKind.Overcurrent;
+        bool high = kind != WarningKind.Reversed;
         Color risk = high ? highRiskColor : mediumRiskColor;
 
         _activeWarning = kind;
         _warningLed = led;
+
+        string title;
+        string warningDetail;
+        switch (kind)
+        {
+            case WarningKind.Overcurrent:
+                title = "LED will burn out";
+                warningDetail = FormatCurrent(led != null ? led.overcurrentCurrent : 0f) + " exceeds the " +
+                                FormatCurrent(led != null ? led.maxSafeCurrent : 0.03f) +
+                                " limit. Select Troubleshoot or Run Anyway.";
+                break;
+
+            case WarningKind.Reversed:
+                title = "LED is reversed";
+                warningDetail = "Current cannot flow backwards. Select Troubleshoot or Run Anyway.";
+                break;
+
+            case WarningKind.ResistorOverload:
+            {
+                ResisterComponent r = FindOverloadedResistor();
+                title = "Resistor will burn out";
+                warningDetail = r != null
+                    ? r.power.ToString("0.00") + " W exceeds its " + r.powerRating.ToString("0.00") + " W limit. Select Troubleshoot or Run Anyway."
+                    : "Too much power for this resistor. Select Troubleshoot or Run Anyway.";
+                break;
+            }
+
+            case WarningKind.CapacitorOvervoltage:
+            {
+                CapacitorComponent cap = FindOvervoltageCapacitor();
+                title = "Capacitor will burst";
+                warningDetail = cap != null
+                    ? cap.voltage.ToString("0") + " V is over its " + cap.ratedVoltage.ToString("0") + " V rating. Select Troubleshoot or Run Anyway."
+                    : "The voltage is over the capacitor rating. Select Troubleshoot or Run Anyway.";
+                break;
+            }
+
+            case WarningKind.CapacitorOvercurrent:
+            {
+                CapacitorComponent cap = FindOvercurrentCapacitor();
+                title = "Capacitor will burst";
+                warningDetail = cap != null
+                    ? FormatCurrent(Mathf.Abs(cap.current)) + " exceeds the " + FormatCurrent(cap.MaxSafeCurrent) + " limit. Select Troubleshoot or Run Anyway."
+                    : "Too much current for this capacitor. Select Troubleshoot or Run Anyway.";
+                break;
+            }
+
+            case WarningKind.ShortCircuit:
+                title = "Short circuit";
+                warningDetail = "Battery plus is linked to minus with no load. Select Troubleshoot or Run Anyway.";
+                break;
+
+            default:
+                title = "Warning";
+                warningDetail = "Select Troubleshoot or Run Anyway.";
+                break;
+        }
 
         if (warningSeverityLabel != null)
         {
@@ -660,31 +954,13 @@ public class GuidedLevelController : MonoBehaviour
             warningSeverityLabel.color = risk;
         }
         if (warningTitleLabel != null)
-            warningTitleLabel.text = high ? "LED will burn out" : "LED is reversed";
-        if (warningTriangle != null)
-        {
-            warningTriangle.color = risk;
-            warningTriangle.SetVerticesDirty();
-        }
+            warningTitleLabel.text = title;
+        if (warningBadge != null)
+            warningBadge.color = risk;
         if (warningAccent != null) warningAccent.color = risk;
 
-        if (warningBodyLabel != null)
-        {
-            string body;
-            if (kind == WarningKind.Overcurrent)
-            {
-                float current = led != null ? led.overcurrentCurrent : 0f;
-                float limit = led != null ? led.maxSafeCurrent : 0.03f;
-                body = "About " + FormatCurrent(current) + " would flow through this LED; its safe limit is " +
-                       FormatCurrent(limit) + ". Click Troubleshoot for the exact fix steps, or Run Anyway to see what happens.";
-            }
-            else
-            {
-                body = "The LED is backwards, so current cannot flow and it stays off. Click Troubleshoot for the exact fix steps, or Run Anyway to see what happens.";
-            }
-
-            if (warningBodyLabel.text != body) warningBodyLabel.text = body;
-        }
+        if (warningBodyLabel != null && warningBodyLabel.text != warningDetail)
+            warningBodyLabel.text = warningDetail;
 
         if (warningPanelRoot != null)
         {
@@ -695,6 +971,8 @@ public class GuidedLevelController : MonoBehaviour
 
             if (!_warningPopupVisible || !canvasActive)
             {
+                // Bring the warning right in front of the player (centred, above eye line).
+                if (_warningFollower != null) _warningFollower.MoveToPlayerSide();
                 warningPanelRoot.SetActive(true);
                 if (warningTransition != null)
                 {
@@ -716,10 +994,9 @@ public class GuidedLevelController : MonoBehaviour
         _instructionsVisible = true;
         ApplyInstructionsState();
         SetView(PanelView.Instructions);
-        ApplyTaskText(
-            high ? "Warning: too much current will burn out the LED." : "Warning: the LED is connected backwards.",
-            "Click Troubleshoot on the warning popup above for the exact fix steps, or click Run Anyway to see what happens.");
+        ApplyTaskText(title + ".", warningDetail);
         UpdateProgress("ATTENTION");
+        if (diagramHints != null) diagramHints.Apply(GuidedDiagramHint.None);
     }
 
     private void HideWarningPopup()
@@ -746,7 +1023,7 @@ public class GuidedLevelController : MonoBehaviour
             _outcomeKind = OutcomeKind.StayedOff;
             _outcomeLed = led;
         }
-        else
+        else if (kind == WarningKind.Overcurrent)
         {
             _outcomeKind = OutcomeKind.Blown;
             _outcomeLed = led;
@@ -767,6 +1044,21 @@ public class GuidedLevelController : MonoBehaviour
                 }
             }
         }
+        else if (kind == WarningKind.ResistorOverload)
+        {
+            _outcomeKind = OutcomeKind.ResistorBurned;
+            _outcomeLed = null;
+        }
+        else if (kind == WarningKind.CapacitorOvervoltage || kind == WarningKind.CapacitorOvercurrent)
+        {
+            _outcomeKind = OutcomeKind.CapacitorBurst;
+            _outcomeLed = null;
+        }
+        else
+        {
+            _outcomeKind = OutcomeKind.ShortCircuit;
+            _outcomeLed = null;
+        }
 
         _showingOutcome = true;
         _activeWarning = WarningKind.None;
@@ -781,23 +1073,45 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_currentView != PanelView.Outcome)
         {
-            bool blown = _outcomeKind == OutcomeKind.Blown;
-            Color risk = blown ? highRiskColor : mediumRiskColor;
+            if (diagramHints != null) diagramHints.Apply(GuidedDiagramHint.None);
+            bool highRisk = _outcomeKind != OutcomeKind.StayedOff;
+            Color risk = highRisk ? highRiskColor : mediumRiskColor;
 
-            if (outcomeTitleLabel != null)
-                outcomeTitleLabel.text = blown ? "LED burned out" : "LED stayed off";
-            if (outcomeBodyLabel != null)
+            string outcomeTitle;
+            string outcomeBody;
+            switch (_outcomeKind)
             {
-                outcomeBodyLabel.text = blown
-                    ? "The LED drew about " + FormatCurrent(_outcomeCurrent) +
-                      ", above its " + FormatCurrent(_outcomeLimit) +
-                      " limit, so it burned out. Hold the trigger on it for 1.5 seconds to pull it out, bin it, buy a new LED, and fit the 330 \u03a9 resistor in series between battery + and the LED's longer leg (anode)."
-                    : "The LED is backwards, so no current can flow. Hold the trigger on it for 1.5 seconds to pull it out, turn it so the longer leg (anode) is on the resistor side and the shorter leg (cathode) on the battery - side, then push it back into the same strips.";
+                case OutcomeKind.Blown:
+                    outcomeTitle = "LED burned out.";
+                    outcomeBody = "Too much current destroyed it. Replace it from the shop.";
+                    break;
+                case OutcomeKind.StayedOff:
+                    outcomeTitle = "LED stayed off.";
+                    outcomeBody = "The LED is backwards. Pull it out, turn the long leg to the resistor strip, push it back in.";
+                    break;
+                case OutcomeKind.ResistorBurned:
+                    outcomeTitle = "Resistor burned out.";
+                    outcomeBody = "Too much power for it. Fit a 330 ohm resistor instead.";
+                    break;
+                case OutcomeKind.CapacitorBurst:
+                    outcomeTitle = "Capacitor burst.";
+                    outcomeBody = "It cannot take that voltage or current. Throw it in the red delete bin.";
+                    break;
+                default:
+                    outcomeTitle = "Short circuit.";
+                    outcomeBody = "Battery plus went straight to minus with no load.";
+                    break;
             }
+
+            if (outcomeTitleLabel != null) outcomeTitleLabel.text = outcomeTitle;
+            if (outcomeBodyLabel != null) outcomeBodyLabel.text = outcomeBody;
             if (outcomeOverlineLabel != null) outcomeOverlineLabel.color = risk;
 
             SetView(PanelView.Outcome);
             UpdateProgress("OUTCOME");
+
+            GuidedSpeechNarrator narrator = ResolveSpeechNarrator();
+            if (narrator != null) narrator.Speak(outcomeTitle, outcomeBody);
         }
     }
 
@@ -812,8 +1126,8 @@ public class GuidedLevelController : MonoBehaviour
 
         if (_showingOutcome)
         {
-            bool stillShowing = _outcomeLed != null;
-            if (stillShowing && _outcomeKind == OutcomeKind.StayedOff && !_outcomeLed.polarityReversed)
+            bool stillShowing = true;
+            if (_outcomeLed != null && _outcomeKind == OutcomeKind.StayedOff && !_outcomeLed.polarityReversed)
                 stillShowing = false;
             if (stillShowing && ComputeCircuitSignature() != _outcomeSignature)
                 stillShowing = false;
@@ -859,6 +1173,28 @@ public class GuidedLevelController : MonoBehaviour
             return;
         }
 
+        // Hazards from the other parts in the lab.
+        if (DetectShortCircuit())
+        {
+            HandleDetectedWarning(WarningKind.ShortCircuit, null);
+            return;
+        }
+        if (FindOverloadedResistor() != null)
+        {
+            HandleDetectedWarning(WarningKind.ResistorOverload, null);
+            return;
+        }
+        if (FindOvervoltageCapacitor() != null)
+        {
+            HandleDetectedWarning(WarningKind.CapacitorOvervoltage, null);
+            return;
+        }
+        if (FindOvercurrentCapacitor() != null)
+        {
+            HandleDetectedWarning(WarningKind.CapacitorOvercurrent, null);
+            return;
+        }
+
         // No active electrical warnings.
         _troubleshootingKind = WarningKind.None;
         _activeWarning = WarningKind.None;
@@ -872,6 +1208,63 @@ public class GuidedLevelController : MonoBehaviour
         }
 
         RefreshInstructions();
+    }
+
+    // ------------------------------------------------------------------ hazard sensors
+
+    private bool DetectShortCircuit()
+    {
+        BatteryComponent[] batteries = FindObjectsByType<BatteryComponent>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        foreach (BatteryComponent battery in batteries)
+        {
+            if (battery == null || !battery.isPowerOn) continue;
+            // A healthy circuit draws milliamps; a direct plus-to-minus link draws amps.
+            if (battery.current > 1f) return true;
+        }
+        return false;
+    }
+
+    private ResisterComponent FindOverloadedResistor()
+    {
+        ResisterComponent[] resistors = FindObjectsByType<ResisterComponent>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        ResisterComponent worst = null;
+        float worstRatio = 1f;
+
+        foreach (ResisterComponent resistor in resistors)
+        {
+            if (resistor == null || resistor.isOpen || resistor.isOverheated) continue;
+            if (!resistor.IsFullyConnected() || resistor.powerRating <= 0f) continue;
+
+            float ratio = resistor.power / resistor.powerRating;
+            if (ratio > worstRatio)
+            {
+                worstRatio = ratio;
+                worst = resistor;
+            }
+        }
+        return worst;
+    }
+
+    private CapacitorComponent FindOvervoltageCapacitor()
+    {
+        CapacitorComponent[] caps = FindObjectsByType<CapacitorComponent>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        foreach (CapacitorComponent cap in caps)
+        {
+            if (cap == null || cap.isFailed) continue;
+            if (cap.ratedVoltage > 0f && cap.voltage > cap.ratedVoltage) return cap;
+        }
+        return null;
+    }
+
+    private CapacitorComponent FindOvercurrentCapacitor()
+    {
+        CapacitorComponent[] caps = FindObjectsByType<CapacitorComponent>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        foreach (CapacitorComponent cap in caps)
+        {
+            if (cap == null || cap.isFailed) continue;
+            if (Mathf.Abs(cap.current) > cap.MaxSafeCurrent) return cap;
+        }
+        return null;
     }
 
     private void HandleDetectedWarning(WarningKind kind, LEDComponent led)
@@ -956,6 +1349,10 @@ public class GuidedLevelController : MonoBehaviour
             completionPanelRoot.SetActive(true);
         if (comingSoonLabel != null) comingSoonLabel.gameObject.SetActive(false);
         if (uiAudio != null && completeClip != null) uiAudio.PlayOneShot(completeClip);
+
+        GuidedSpeechNarrator narrator = ResolveSpeechNarrator();
+        if (narrator != null)
+            narrator.Speak("Experiment complete.", "The LED is glowing safely, and the 330 ohm resistor kept the current within the safe limit.");
     }
 
     // ------------------------------------------------------------------ navigation / completion actions
@@ -964,6 +1361,7 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_leaving) return;
         _leaving = true;
+        if (speechNarrator != null) speechNarrator.Stop();
         PlayClick();
         SceneNavigator.LoadLevelSelect();
     }
@@ -972,6 +1370,7 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_leaving) return;
         _leaving = true;
+        if (speechNarrator != null) speechNarrator.Stop();
         PlayClick();
         // Reload this experiment from scratch. SceneNavigator refuses to load the
         // active scene, so go through the shared loading overlay directly.
@@ -993,6 +1392,7 @@ public class GuidedLevelController : MonoBehaviour
     {
         if (_leaving) return;
         _leaving = true;
+        if (speechNarrator != null) speechNarrator.Stop();
         PlayClick();
         SceneNavigator.LoadMainMenu();
     }

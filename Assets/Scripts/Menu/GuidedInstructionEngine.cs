@@ -14,6 +14,23 @@ public enum GuidedShopTarget
 }
 
 /// <summary>
+/// Yellow terminal dots shown on the circuit whiteboard schematic. The engine sets
+/// these from the live circuit state so the dots always match the current placement
+/// or jumper-wire connection the assistant is asking for.
+/// </summary>
+[System.Flags]
+public enum GuidedDiagramHint
+{
+    None = 0,
+    BatteryPositive = 1 << 0,
+    BatteryNegative = 1 << 1,
+    ResistorOuter = 1 << 2,
+    ResistorInner = 1 << 3,
+    LedAnode = 1 << 4,
+    LedCathode = 1 << 5
+}
+
+/// <summary>
 /// One live instruction snapshot produced by <see cref="GuidedInstructionEngine"/>.
 /// The task / assistant panel shows Instruction as the main line and Detail as
 /// supporting guidance. Shop fields drive the guided purchase order.
@@ -43,6 +60,9 @@ public sealed class GuidedInstruction
 
     /// <summary>Value index to outline for Value target; -2 means any value button.</summary>
     public int ShopTargetValueIndex = -1;
+
+    /// <summary>Terminal dots to show on the whiteboard schematic for this step.</summary>
+    public GuidedDiagramHint DiagramHint = GuidedDiagramHint.None;
 }
 
 /// <summary>
@@ -60,10 +80,10 @@ public sealed class GuidedInstructionEngine
 
     public static readonly string[] PlanSteps =
     {
-        "Buy the 4 parts from the shop",
-        "Place the 5v battery on the breadboard",
-        "Place the LED and the 330 \u03a9 resistor",
-        "Connect the 2 jumper wires",
+        "Buy and place the 5 V battery",
+        "Buy and place the LED",
+        "Buy and place the 330 \u03a9 resistor",
+        "Buy and connect the 2 jumper wires",
         "Turn the battery on and check the LED"
     };
 
@@ -109,10 +129,21 @@ public sealed class GuidedInstructionEngine
     {
         Context c = BuildContext();
         GuidedInstruction result = EvaluateCore(c);
-        result.StepIndex = Mathf.Clamp(result.StepIndex, 0, StepCount - 1);
+        // One stage per part (buy + place), then wiring, then the power check.
+        result.StepIndex = Mathf.Clamp(ComputeStage(c), 0, StepCount - 1);
         result.StepDone = BuildStepDone(c, result);
         FillNeededPart(c, result);
+        result.DiagramHint = ComputeDiagramHint(c, result);
         return result;
+    }
+
+    private int ComputeStage(Context c)
+    {
+        if (c.Battery == null || !c.BatteryPlaced) return 0;           // battery
+        if (c.Led == null || !IsSnapped(c.Led)) return 1;              // LED
+        if (c.Resistor == null || !IsSnapped(c.Resistor)) return 2;    // 330 ohm resistor
+        if (!IsWiringComplete(c)) return 3;                            // jumper wires
+        return 4;                                                      // power check
     }
 
     private GuidedInstruction EvaluateCore(Context c)
@@ -125,56 +156,50 @@ public sealed class GuidedInstructionEngine
         GuidedInstruction disposal = DescribeDisposal(c);
         if (disposal != null) return disposal;
 
-        if (!c.HasAllParts)
-            return DescribeMissingParts(c);
-
-        if (c.Battery == null)
+        // Interleaved flow: buy a part, then place it straight away, then buy the next.
+        // 1) Battery — buy, then place.
+        if (c.NeedsBattery)
             return DescribeMissingParts(c);
 
         bool batteryHeld = IsHeld(c.Battery.gameObject);
         if (batteryHeld)
         {
-            return Msg(1, "Hold the 5v battery over a free flat strip on the breadboard until the preview turns green, then release the trigger.",
-                "Keep holding the trigger. The flat strip is the blank channel between the breadboard's hole rows. Green preview = valid spot; red preview = blocked by holes or another part. Release the trigger over a green spot to stand the battery upright (it switches on automatically).");
+            return Msg(1, "Release the trigger.", "Drop the battery when the preview turns green.");
         }
         if (!c.BatteryPlaced)
         {
-            string batteryText = FormatVolts(c.Battery.batteryVoltage) + " battery";
-            return Msg(1, "Pick up the " + batteryText + " in front of you and place it on a free flat strip of the breadboard.",
-                "Grab the battery by its body with the trigger. Hold it over the blank channel between the hole rows until the hologram preview turns green, then release the trigger. It seats upright on the board and switches on automatically.");
+            return Msg(1, "Place the 5 volt battery.", "Grab it with the trigger and set it on a free strip.");
         }
 
-        bool ledPlaced = IsSnapped(c.Led);
-        bool resistorPlaced = IsSnapped(c.Resistor);
-        if (!ledPlaced || !resistorPlaced)
+        // 2) LED — buy, then place.
+        if (c.NeedsLed)
+            return DescribeMissingParts(c);
+
+        if (!IsSnapped(c.Led))
         {
-            bool ledHeld = IsHeld(c.Led.gameObject);
-            bool resistorHeld = IsHeld(c.Resistor.gameObject);
+            if (IsSnapped(c.Resistor))
+                return Msg(2, "Place the LED with one leg in the resistor's strip.", "Both legs go in together - the other leg goes into a free strip.");
 
-            if (!ledPlaced)
-            {
-                if (resistorPlaced)
-                {
-                    string instr = ledHeld
-                        ? "Place the LED so one leg shares a strip with one resistor leg and the other leg goes into a different free strip."
-                        : "Pick up the LED and place it on the breadboard beside the 330 \u03a9 resistor.";
-                    return Msg(2, instr,
-                        "The LED has two legs: the longer leg is the anode (+), the shorter leg is the cathode (-). A strip is one connected line of 5 holes running across the main area. Snap one LED leg into the resistor's strip and the other LED leg into a different free strip, then release the trigger.");
-                }
+            if (IsHeld(c.Led.gameObject))
+                return Msg(2, "Separate the LED legs.", "Put each leg into a different free strip.");
 
-                string ledInstr = ledHeld
-                    ? "Place the LED: put its two legs into two different free strips on the breadboard."
-                    : "The battery is in place. Pick up the LED in front of you and place it on the breadboard.";
-                return Msg(2, ledInstr,
-                    "The LED has two legs: the longer leg is the anode (+), the shorter leg is the cathode (-). A strip is one connected line of 5 holes running across the main area. Put the two legs into two DIFFERENT free strips, then release the trigger.");
-            }
-
-            string resistorInstr = resistorHeld
-                ? "Place the resistor: one leg shares a strip with one LED leg, the other goes into a different free strip."
-                : "Pick up the 330 \u03a9 resistor in front of you and place it on the breadboard next to the LED.";
-            return Msg(2, resistorInstr,
-                "A strip is one connected line of 5 holes running across the main area. Snap one resistor leg into the same strip as one LED leg, and the other resistor leg into a DIFFERENT free strip, then release the trigger.");
+            return Msg(2, "Place the LED.", "Grab it with the trigger near the battery.");
         }
+
+        // 3) 330 ohm resistor — buy, then place.
+        if (c.NeedsResistor)
+            return DescribeMissingParts(c);
+
+        if (!IsSnapped(c.Resistor))
+        {
+            if (IsHeld(c.Resistor.gameObject))
+                return Msg(2, "Place the resistor with one leg in the LED's strip.", "Both legs go in together - the other leg goes into a free strip.");
+            return Msg(2, "Place the 330 ohm resistor.", "Put it on the board next to the LED.");
+        }
+
+        // 4) Jumper wires — buy, then wire them in.
+        if (c.NeedsWires)
+            return DescribeMissingParts(c);
 
         GuidedInstruction wiring = DescribeWiring(c);
         return wiring;
@@ -191,15 +216,15 @@ public sealed class GuidedInstructionEngine
             result.NeededCategory = ComponentCategory.Power;
             result.NeededComponentName = "Battery";
         }
-        else if (c.NeedsResistor)
-        {
-            result.NeededCategory = ComponentCategory.Passive;
-            result.NeededComponentName = "Resistor";
-        }
         else if (c.NeedsLed)
         {
             result.NeededCategory = ComponentCategory.Active;
             result.NeededComponentName = "LED";
+        }
+        else if (c.NeedsResistor)
+        {
+            result.NeededCategory = ComponentCategory.Passive;
+            result.NeededComponentName = "Resistor";
         }
         else if (c.NeedsWires)
         {
@@ -220,12 +245,9 @@ public sealed class GuidedInstructionEngine
             if (battery == null || IsPreferredBattery(battery)) continue;
 
             string volts = FormatVolts(battery.batteryVoltage);
-            string how = IsHeld(battery.gameObject)
-                ? "You are holding it now: move it over the red delete bin and release the trigger to scrap it."
-                : "Pick the " + volts + " battery up with the trigger, move it over the red delete bin and release the trigger to scrap it.";
             return Msg(0,
-                "Wrong part: the " + volts + " battery is too strong and would destroy the LED. Scrap it in the red delete bin.",
-                how + " Then press B on your right controller (or Space on the keyboard) to open the shop and buy the 5v battery.");
+                "Throw the " + volts + " battery in the red delete bin.",
+                "That battery is too strong for the LED.");
         }
 
         // Wrong resistor value (anything other than 330 ohm).
@@ -234,15 +256,9 @@ public sealed class GuidedInstructionEngine
             if (resistor == null || resistor.isOpen || IsPreferredResistor(resistor)) continue;
 
             string ohms = FormatOhms(resistor.nominalResistance);
-            string why = resistor.nominalResistance < PreferredResistance
-                ? "It is too small, so it lets too much current through and can burn the LED."
-                : "It is too high, so it chokes the current and the LED will be dim or stay off.";
-            string how = IsHeld(resistor.gameObject)
-                ? "You are holding it now: move it over the red delete bin and release the trigger to scrap it."
-                : "Pick the " + ohms + " resistor up with the trigger, move it over the red delete bin and release the trigger to scrap it.";
             return Msg(0,
-                "Wrong part: the " + ohms + " resistor is not right for this circuit. Scrap it in the red delete bin and buy a 330 \u03a9 resistor.",
-                why + " " + how + " Then press B (or Space) to open the shop and buy the 330 \u03a9 resistor.");
+                "Throw the " + ohms + " resistor in the red delete bin.",
+                "You need a 330 ohm resistor instead.");
         }
 
         // Components that do not belong in Experiment 01 at all.
@@ -250,12 +266,9 @@ public sealed class GuidedInstructionEngine
         {
             if (capacitor == null) continue;
 
-            string how = IsHeld(capacitor.gameObject)
-                ? "You are holding it now: move it over the red delete bin and release the trigger to scrap it."
-                : "Pick the capacitor up with the trigger, move it over the red delete bin and release the trigger to scrap it.";
             return Msg(0,
-                "Wrong part: a capacitor is not used in this experiment. Scrap it in the red delete bin.",
-                how + " This circuit needs only a 5v battery, a 330 \u03a9 resistor, an LED and 2 jumper wires. Then continue with the step shown on this panel.");
+                "Throw the capacitor in the red delete bin.",
+                "A capacitor is not used in this experiment.");
         }
 
         return null;
@@ -386,33 +399,33 @@ public sealed class GuidedInstructionEngine
 
         if (c.NeedsBattery)
         {
-            instruction = "Buy a 5v battery. Press B (right controller) or Space to open the shop.";
-            detail = "The shop is fixed on your right. Click Power \u2192 Battery \u2192 5v \u2192 Spawn; the next button is highlighted in amber. The 5v battery powers the circuit.";
-        }
-        else if (c.NeedsResistor)
-        {
-            if (c.AnyBurnedResistor)
-            {
-                instruction = "The 330 \u03a9 resistor is burned out. Open the shop with B or Space.";
-                detail = "Click Passive \u2192 Resistor \u2192 330\u03a9 \u2192 Spawn. Then pull the burned resistor off the breadboard: hold the trigger on it for 1.5 seconds.";
-            }
-            else
-            {
-                instruction = "Battery placed. Now buy a 330 \u03a9 resistor: press B or Space.";
-                detail = "Click Passive \u2192 Resistor \u2192 330\u03a9 \u2192 Spawn (amber highlight = next click). The 330 \u03a9 resistor limits the current so the LED stays safe.";
-            }
+            instruction = "Open the shop.";
+            detail = "Press B or Space to buy a 5 volt battery.";
         }
         else if (c.NeedsLed)
         {
             if (c.AnyBlownLed)
             {
-                instruction = "The LED is burned out. Open the shop with B or Space for a new LED.";
-                detail = "Click Active \u2192 LED \u2192 any value \u2192 Spawn. Then pull the burned LED off the breadboard: hold the trigger on it for 1.5 seconds.";
+                instruction = "Open the shop.";
+                detail = "Your LED burned out and needs replacing.";
             }
             else
             {
-                instruction = "Next, buy an LED: press B (right controller) or Space to open the shop.";
-                detail = "Click Active \u2192 LED \u2192 any value \u2192 Spawn. Every LED colour is safe with the 330 \u03a9 resistor; the amber highlight shows each click.";
+                instruction = "Open the shop.";
+                detail = "Press B or Space to buy an LED.";
+            }
+        }
+        else if (c.NeedsResistor)
+        {
+            if (c.AnyBurnedResistor)
+            {
+                instruction = "Open the shop.";
+                detail = "Your 330 ohm resistor burned out.";
+            }
+            else
+            {
+                instruction = "Open the shop.";
+                detail = "Press B or Space to buy a 330 ohm resistor.";
             }
         }
         else
@@ -420,13 +433,13 @@ public sealed class GuidedInstructionEngine
             int missingWires = 2 - c.Wires.Length;
             if (missingWires == 1)
             {
-                instruction = "Buy 1 more jumper wire: press B or Space to open the shop.";
-                detail = "You have 1 of 2 jumper wires. Click Wires \u2192 Jumper Wire \u2192 Spawn. The shop closes after each Spawn.";
+                instruction = "Open the shop.";
+                detail = "Press B or Space for 1 more wire.";
             }
             else
             {
-                instruction = "Buy 2 jumper wires: press B (right controller) or Space to open the shop.";
-                detail = "Click Wires \u2192 Jumper Wire \u2192 Spawn. The shop closes after each Spawn, so press B or Space again for the second wire.";
+                instruction = "Open the shop.";
+                detail = "Press B or Space for 2 jumper wires. Use + to spawn both at once.";
             }
         }
 
@@ -442,8 +455,8 @@ public sealed class GuidedInstructionEngine
         if (c.HasAllParts)
         {
             GuidedInstruction close = Msg(desiredStep,
-                "We already have every part we need. Press B to close the shop and return to the breadboard.",
-                "No more purchases are needed for this experiment. On keyboard, press Space.");
+                "Press B to close the shop.",
+                "You have all four parts needed.");
             close.ShopTarget = GuidedShopTarget.Close;
             return close;
         }
@@ -456,8 +469,8 @@ public sealed class GuidedInstructionEngine
         {
             string category = neededCategory.ToString();
             GuidedInstruction categoryStep = Msg(desiredStep,
-                "Select " + category + " on the left side of the shop.",
-                NeededCategoryReason(c));
+                "Select " + category + ".",
+                "Follow the amber highlight on the left.");
             categoryStep.ShopTarget = GuidedShopTarget.Category;
             return categoryStep;
         }
@@ -466,8 +479,8 @@ public sealed class GuidedInstructionEngine
         if (selected == null)
         {
             GuidedInstruction componentStep = Msg(desiredStep,
-                "Select " + neededComponent + " from the component list.",
-                NeededComponentReason(c));
+                "Select " + neededComponent + ".",
+                "Follow the amber highlight in the list.");
             componentStep.ShopTarget = GuidedShopTarget.Component;
             return componentStep;
         }
@@ -476,8 +489,8 @@ public sealed class GuidedInstructionEngine
         if (!IsNeededComponent(selected, c))
         {
             GuidedInstruction fixComponent = Msg(desiredStep,
-                "That component is not needed. Select " + neededComponent + " instead.",
-                NeededComponentReason(c));
+                "Select " + neededComponent + " instead.",
+                "That part is not needed here.");
             fixComponent.ShopTarget = GuidedShopTarget.Component;
             return fixComponent;
         }
@@ -496,20 +509,17 @@ public sealed class GuidedInstructionEngine
             int preferredIndex = FindValueIndex(selected, PreferredBatteryVoltage, 0.1f);
             if (!valueValid || Mathf.Abs(value - PreferredBatteryVoltage) > 0.1f)
             {
-                bool pickedWrong = valueValid;
                 GuidedInstruction valueStep = Msg(desiredStep,
-                    pickedWrong ? "Change the value to 5v." : "Select 5v from the value list.",
-                    pickedWrong
-                        ? "This battery is " + label + " - far too strong for this LED and it would burn it out. 5v is the safe choice."
-                        : "We need the 5v battery. It keeps the current in a safe range for the LED.");
+                    "Select 5 volts.",
+                    "Higher voltages can damage the LED.");
                 valueStep.ShopTarget = GuidedShopTarget.Value;
                 valueStep.ShopTargetValueIndex = preferredIndex;
                 return valueStep;
             }
 
             GuidedInstruction spawnBattery = Msg(desiredStep,
-                "Select Spawn to add the 5V battery.",
-                "The shop closes after Spawn. Then pick up the battery and bring it to the breadboard.");
+                "Select Spawn.",
+                "The shop closes after spawning the battery.");
             spawnBattery.ShopTarget = GuidedShopTarget.Spawn;
             return spawnBattery;
         }
@@ -519,23 +529,17 @@ public sealed class GuidedInstructionEngine
             int preferredIndex = FindValueIndex(selected, PreferredResistance, 0.5f);
             if (!valueValid || Mathf.Abs(value - PreferredResistance) > 0.5f)
             {
-                bool pickedWrong = valueValid;
-                string why = pickedWrong
-                    ? (value < PreferredResistance
-                        ? "This resistor is " + label + " - too small, so too much current flows and the LED can burn out. 330 \u03a9 is the safe value."
-                        : "This resistor is " + label + " - too high, so the LED will be dim or stay off. 330 \u03a9 is the safe value.")
-                    : "We need 330 \u03a9 to keep the LED current around 9 mA, safely below its limit.";
                 GuidedInstruction valueStep = Msg(desiredStep,
-                    pickedWrong ? "Change the value to 330\u03a9." : "Select 330\u03a9 from the value list.",
-                    why);
+                    "Select 330 ohms.",
+                    "This limits current to protect the LED.");
                 valueStep.ShopTarget = GuidedShopTarget.Value;
                 valueStep.ShopTargetValueIndex = preferredIndex;
                 return valueStep;
             }
 
             GuidedInstruction spawnResistor = Msg(desiredStep,
-                "Select Spawn to add the 330\u03a9 resistor.",
-                "The shop closes after Spawn. Then place the resistor on the breadboard next to the LED.");
+                "Select Spawn.",
+                "The shop closes after spawning the resistor.");
             spawnResistor.ShopTarget = GuidedShopTarget.Spawn;
             return spawnResistor;
         }
@@ -545,16 +549,16 @@ public sealed class GuidedInstructionEngine
             if (!valueValid)
             {
                 GuidedInstruction pickAny = Msg(desiredStep,
-                    "Choose any LED value from the value list.",
-                    "Any LED colour works safely with the 330 \u03a9 resistor. Pick one value, then select Spawn.");
+                    "Pick any LED color.",
+                    "Any color works in this circuit.");
                 pickAny.ShopTarget = GuidedShopTarget.Value;
                 pickAny.ShopTargetValueIndex = -2; // outline every value button
                 return pickAny;
             }
 
             GuidedInstruction spawnLed = Msg(desiredStep,
-                "Select Spawn to add the LED.",
-                "The shop closes after Spawn. Then place the LED on the breadboard.");
+                "Select Spawn.",
+                "The shop closes after spawning the LED.");
             spawnLed.ShopTarget = GuidedShopTarget.Spawn;
             return spawnLed;
         }
@@ -562,17 +566,15 @@ public sealed class GuidedInstructionEngine
         if (isWire)
         {
             GuidedInstruction spawnWire = Msg(desiredStep,
-                "Select Spawn to add the jumper wire.",
-                c.Wires.Length == 1
-                    ? "You have 1 of 2 wires. The shop closes after Spawn - press B again for the second wire."
-                    : "You need 2 jumper wires. The shop closes after Spawn, so press B again for the second wire.");
+                "Select Spawn.",
+                "The shop closes after spawning the wire.");
             spawnWire.ShopTarget = GuidedShopTarget.Spawn;
             return spawnWire;
         }
 
         GuidedInstruction closeShop = Msg(desiredStep,
             "Select " + neededComponent + " instead.",
-            NeededComponentReason(c));
+            "That part is not needed here.");
         closeShop.ShopTarget = GuidedShopTarget.Component;
         return closeShop;
     }
@@ -583,8 +585,8 @@ public sealed class GuidedInstructionEngine
         GameObject prefab = selected.prefab;
 
         if (c.NeedsBattery) return prefab.GetComponent<BatteryComponent>() != null;
-        if (c.NeedsResistor) return prefab.GetComponent<ResisterComponent>() != null;
         if (c.NeedsLed) return prefab.GetComponent<LEDComponent>() != null;
+        if (c.NeedsResistor) return prefab.GetComponent<ResisterComponent>() != null;
         return prefab.GetComponent<JumperWireComponent>() != null;
     }
 
@@ -667,16 +669,16 @@ public sealed class GuidedInstructionEngine
     private static ComponentCategory NextCategoryEnum(Context c)
     {
         if (c.NeedsBattery) return ComponentCategory.Power;
-        if (c.NeedsResistor) return ComponentCategory.Passive;
         if (c.NeedsLed) return ComponentCategory.Active;
+        if (c.NeedsResistor) return ComponentCategory.Passive;
         return ComponentCategory.Wires;
     }
 
     private static string NextComponentName(Context c)
     {
         if (c.NeedsBattery) return "Battery";
-        if (c.NeedsResistor) return "Resistor";
         if (c.NeedsLed) return "LED";
+        if (c.NeedsResistor) return "Resistor";
         return "Jumper Wire";
     }
 
@@ -713,9 +715,9 @@ public sealed class GuidedInstructionEngine
 
         return new[]
         {
-            c.HasAllParts,
             c.Battery != null && c.BatteryPlaced,
-            ledPlaced && resistorPlaced,
+            ledPlaced,
+            resistorPlaced,
             wiringDone,
             glowing
         };
@@ -755,7 +757,49 @@ public sealed class GuidedInstructionEngine
         return battPos == (ledA == r0 ? r1 : r0) && battNeg == ledC;
     }
 
+    // ------------------------------------------------------------------ whiteboard terminal dots
+
+    private static GuidedDiagramHint ComputeDiagramHint(Context c, GuidedInstruction result)
+    {
+        if (result == null || result.Completed) return GuidedDiagramHint.None;
+        if (c.Shop != null && c.Shop.IsOpen) return GuidedDiagramHint.None;
+        if (c.AnyBlownLed || c.AnyBurnedResistor) return GuidedDiagramHint.None;
+
+        // Dots follow the live workflow, stage by stage (buy a part, then place it).
+
+        // Battery stage: highlight both battery terminals until the battery sits on the board.
+        if (c.Battery == null) return GuidedDiagramHint.None;
+        if (!c.BatteryPlaced)
+            return GuidedDiagramHint.BatteryPositive | GuidedDiagramHint.BatteryNegative;
+
+        // LED stage: highlight the LED legs while it is off the board.
+        if (c.Led == null) return GuidedDiagramHint.None;
+        bool ledPlaced = IsSnapped(c.Led);
+        bool resistorPlaced = c.Resistor != null && IsSnapped(c.Resistor);
+        if (!ledPlaced)
+        {
+            if (resistorPlaced)
+                return GuidedDiagramHint.LedAnode | GuidedDiagramHint.LedCathode | GuidedDiagramHint.ResistorInner;
+            return GuidedDiagramHint.LedAnode | GuidedDiagramHint.LedCathode;
+        }
+
+        // Resistor stage: highlight both resistor legs plus the LED leg it must share a strip with.
+        if (c.Resistor == null) return GuidedDiagramHint.None;
+        if (!resistorPlaced)
+            return GuidedDiagramHint.ResistorOuter | GuidedDiagramHint.ResistorInner | GuidedDiagramHint.LedAnode;
+
+        // Wiring stage: every wiring instruction carries its own dot hint.
+        return result.DiagramHint;
+    }
+
     // ------------------------------------------------------------------ wiring topology
+
+    private static GuidedInstruction WMsg(string instruction, string detail, GuidedDiagramHint hint)
+    {
+        GuidedInstruction msg = Msg(3, instruction, detail);
+        msg.DiagramHint = hint;
+        return msg;
+    }
 
     private static GuidedInstruction DescribeWiring(Context c)
     {
@@ -764,66 +808,58 @@ public sealed class GuidedInstructionEngine
         BatteryComponent battery = c.Battery;
 
         if (led.legs == null || led.legs.Length < 2 || resistor.legs == null || resistor.legs.Length < 2)
-            return Msg(2, "Place the LED and the 330 \u03a9 resistor on the breadboard.",
-                "Each part has 2 legs. Push both legs of each part into free holes in the main area of the breadboard.");
+            return Msg(2, "Seat all parts firmly.", "One or more legs are not snapped in.");
 
         if (c.Solver != null) c.Solver.Solve();
 
-        Node ledA = led.legs[0].node;
-        Node ledC = led.legs[1].node;
+        Node ledA = led.legs[0].node;   // anode (longer leg)
+        Node ledC = led.legs[1].node;   // cathode (shorter leg)
         Node r0 = resistor.legs[0].node;
         Node r1 = resistor.legs[1].node;
         Node battPos = battery.legs != null && battery.legs.Length > 0 ? battery.legs[0].node : null;
         Node battNeg = battery.legs != null && battery.legs.Length > 1 ? battery.legs[1].node : null;
 
         if (ledA == null || ledC == null || r0 == null || r1 == null || battPos == null || battNeg == null)
-            return Msg(2, "Seat the LED, the 330 \u03a9 resistor and the battery firmly.",
-                "Push every component leg and jumper plug into a hole until it snaps into place. Keep holding the part until it snaps.");
+            return Msg(2, "Seat all parts firmly.", "One or more legs are not snapped in.");
 
         if (ledA == ledC)
-            return Msg(3, "Move one LED leg to a different strip.",
-                "Both LED legs are in the same connected strip (a strip is one line of 5 holes), so they are short-circuited. Lift the LED out (hold trigger 1.5 s) and plug its legs into two DIFFERENT strips.");
+            return WMsg("Re-place the LED across two strips.", "Both LED legs are in the same strip.",
+                GuidedDiagramHint.LedAnode | GuidedDiagramHint.LedCathode);
 
         if (r0 == r1)
-            return Msg(3, "Move one resistor leg to a different strip.",
-                "Both resistor legs are in the same connected strip (a strip is one line of 5 holes), so they are short-circuited. Lift the resistor out (hold trigger 1.5 s) and plug its legs into two DIFFERENT strips.");
+            return WMsg("Re-place the resistor across two strips.", "Both resistor legs are in the same strip.",
+                GuidedDiagramHint.ResistorOuter | GuidedDiagramHint.ResistorInner);
 
         bool sharesCathode = ledC == r0 || ledC == r1;
         bool sharesAnode = ledA == r0 || ledA == r1;
 
         if (!sharesCathode && !sharesAnode)
-        {
-            return Msg(3, "Make the LED and the 330 \u03a9 resistor share one strip.",
-                "The resistor must touch one LED leg. Lift the resistor out (hold trigger 1.5 s), put one leg into the same strip as one LED leg, and its other leg into a different free strip.");
-        }
-        if (sharesCathode && sharesAnode)
-        {
-            return Msg(3, "Move one resistor leg to a free strip.",
-                "The resistor sits across the same two strips as the LED, side by side. Lift the resistor out (hold trigger 1.5 s), then plug one leg into the same strip as one LED leg and the other into a free strip.");
-        }
+            return WMsg("Put the LED and the resistor on one shared strip.",
+                "One LED leg and one resistor leg must sit in the same strip.",
+                GuidedDiagramHint.LedAnode | GuidedDiagramHint.ResistorInner);
 
-        Node posTarget, negTarget;
-        string posDesc, negDesc, posKey, negKey, sharedKey;
+        if (sharesCathode && sharesAnode)
+            return WMsg("Move the resistor to a free strip.",
+                "The resistor currently sits in both LED strips.",
+                GuidedDiagramHint.ResistorOuter | GuidedDiagramHint.ResistorInner);
+
+        // The LED long leg (anode) must be the leg sharing the strip with the resistor,
+        // exactly like the diagram: battery plus -> resistor -> LED -> battery minus.
         if (sharesCathode)
-        {
-            posTarget = ledA;
-            negTarget = ledC == r0 ? r1 : r0;
-            posDesc = "the LED's anode (longer leg)";
-            negDesc = "the resistor's outer leg";
-            posKey = GetKey(led.legs[0], c.Breadboard);
-            negKey = GetKey(ledC == r0 ? resistor.legs[1] : resistor.legs[0], c.Breadboard);
-            sharedKey = GetKey(led.legs[1], c.Breadboard);
-        }
-        else
-        {
-            posTarget = ledA == r0 ? r1 : r0;
-            negTarget = ledC;
-            posDesc = "the resistor's outer leg";
-            negDesc = "the LED's cathode (shorter leg)";
-            posKey = GetKey(ledA == r0 ? resistor.legs[1] : resistor.legs[0], c.Breadboard);
-            negKey = GetKey(led.legs[1], c.Breadboard);
-            sharedKey = GetKey(led.legs[0], c.Breadboard);
-        }
+            return WMsg("Flip the LED around.",
+                "Pull it out (hold trigger 1.5 s), turn it so the long leg shares the resistor strip, push it back in.",
+                GuidedDiagramHint.LedAnode | GuidedDiagramHint.ResistorInner);
+
+        Node posTarget = ledA == r0 ? r1 : r0;
+        Node negTarget = ledC;
+        string posDesc = "the resistor outer leg";
+        string negDesc = "the LED short leg";
+        string posKey = GetKey(ledA == r0 ? resistor.legs[1] : resistor.legs[0], c.Breadboard);
+        string negKey = GetKey(led.legs[1], c.Breadboard);
+        string sharedKey = GetKey(led.legs[0], c.Breadboard);
+
+        GuidedDiagramHint posHint = GuidedDiagramHint.BatteryPositive | GuidedDiagramHint.ResistorOuter;
+        GuidedDiagramHint negHint = GuidedDiagramHint.BatteryNegative | GuidedDiagramHint.LedCathode;
 
         bool posOK = battPos == posTarget;
         bool negOK = battNeg == negTarget;
@@ -838,81 +874,50 @@ public sealed class GuidedInstructionEngine
             if (info.Held) { held = info; break; }
         }
         if (held != null)
-            return DescribeHeldWire(c, held, posOK, negOK, posDesc, negDesc, posKey, negKey, sharedKey, battPos, battNeg, posTarget, negTarget);
+            return DescribeHeldWire(c, held, posOK, negOK, posDesc, negDesc, posKey, negKey, sharedKey,
+                battPos, battNeg, posTarget, negTarget, posHint, negHint);
 
         // A wire with one end already seated is a common "half done" state.
         if (!posOK)
         {
-            GuidedInstruction half = TryDescribeHalfAttached(c, wires, true, posDesc, posKey);
+            GuidedInstruction half = TryDescribeHalfAttached(c, wires, true, posDesc, posKey, posHint);
             if (half != null) return half;
         }
         if (!negOK)
         {
-            GuidedInstruction half = TryDescribeHalfAttached(c, wires, false, negDesc, negKey);
+            GuidedInstruction half = TryDescribeHalfAttached(c, wires, false, negDesc, negKey, negHint);
             if (half != null) return half;
         }
 
         if (battPos == battNeg)
-        {
-            return Msg(3, "Separate the two battery wires.",
-                "Battery + and battery - must not touch the same strip. Wire battery + to " + posDesc + " and battery - to " + negDesc + ".");
-        }
+            return WMsg("Separate the battery wires.", "Battery plus and minus cannot share a strip.", posHint | negHint);
 
         if (!posOK)
         {
             if (battPos == negTarget)
             {
                 if (battNeg == posTarget)
-                {
-                    return Msg(3, "Both jumpers are on the wrong ends.",
-                        "Swap the two breadboard ends: battery + goes to " + posDesc + ", and battery - goes to " + negDesc + ".");
-                }
-                return Msg(3, "The battery + jumper is on the wrong end.",
-                    "Hold the placed plug for 1.5 seconds to unplug it, then plug it into the same strip as " + posDesc + ".");
+                    return WMsg("Move both jumper wires.", "Both jumpers are on the wrong ends.", posHint | negHint);
+                return WMsg("Move the battery plus wire.", "It is plugged into the wrong end.", posHint);
             }
-            if (battPos == ledA || battPos == ledC)
-            {
-                // Only report the junction when it is genuinely the shared middle node.
-                if (battPos == ledA && sharesCathode && battPos != posTarget)
-                {
-                    return Msg(3, "Battery + is on the junction between resistor and LED.",
-                        "Unplug that jumper end (hold trigger 1.5 s) and move it to the same strip as " + posDesc + ".");
-                }
-                if (battPos == ledC && sharesAnode && battPos != posTarget)
-                {
-                    return Msg(3, "Battery + is on the junction between resistor and LED.",
-                        "Unplug that jumper end (hold trigger 1.5 s) and move it to the same strip as " + posDesc + ".");
-                }
-            }
+            if ((battPos == ledA || battPos == ledC) && battPos != posTarget)
+                return WMsg("Move the battery plus wire.", "Take it off the shared strip between resistor and LED.", posHint);
             if (HasTerminalOnAnyWire(wires, true))
-            {
-                return Msg(3, "The battery + jumper is in the wrong strip.",
-                    "Hold the placed plug for 1.5 seconds to unplug it, then move it into the same strip as " + posDesc + ".");
-            }
-            return Msg(3, "Connect battery + to " + posDesc + " with a jumper wire.",
-                "Pick up a jumper wire in front of you. Snap one plug onto the battery + terminal and the other into a free hole in the same strip as " + posDesc + ".");
+                return WMsg("Move the battery plus wire.", "It is plugged into the wrong strip.", posHint);
+            return WMsg("Connect the battery plus terminal to " + posDesc + ".", "Use a jumper wire from the shop.", posHint);
         }
 
         if (battNeg == posTarget)
-        {
-            return Msg(3, "The battery - jumper is on the wrong end.",
-                "Hold the placed plug for 1.5 seconds to unplug it, then plug it into the same strip as " + negDesc + ".");
-        }
-        if ((battNeg == ledA && sharesCathode && battNeg != negTarget) || (battNeg == ledC && sharesAnode && battNeg != negTarget))
-        {
-            return Msg(3, "Battery - is on the junction between resistor and LED.",
-                "Unplug that jumper end (hold trigger 1.5 s) and move it to the same strip as " + negDesc + ".");
-        }
+            return WMsg("Move the battery minus wire.", "It is plugged into the wrong end.", negHint);
+        if ((battNeg == ledA || battNeg == ledC) && battNeg != negTarget)
+            return WMsg("Move the battery minus wire.", "Take it off the shared strip between resistor and LED.", negHint);
         if (HasTerminalOnAnyWire(wires, false))
-        {
-            return Msg(3, "The battery - jumper is in the wrong strip.",
-                "Hold the placed plug for 1.5 seconds to unplug it, then move it into the same strip as " + negDesc + ".");
-        }
-        return Msg(3, "Connect battery - to " + negDesc + " with the second jumper wire.",
-            "Pick up the other jumper wire in front of you. Snap one plug onto the battery - terminal and the other into a free hole in the same strip as " + negDesc + ".");
+            return WMsg("Move the battery minus wire.", "It is plugged into the wrong strip.", negHint);
+        return WMsg("Connect the battery minus terminal to " + negDesc + ".", "Use the second jumper wire.", negHint);
     }
 
-    private static GuidedInstruction TryDescribeHalfAttached(Context c, List<WireInfo> wires, bool positiveTerminal, string targetDesc, string targetKey)
+    private static GuidedInstruction TryDescribeHalfAttached(Context c, List<WireInfo> wires, bool positiveTerminal,
+        string targetDesc, string targetKey, GuidedDiagramHint hint)
     {
         foreach (WireInfo info in wires)
         {
@@ -928,15 +933,9 @@ public sealed class GuidedInstructionEngine
 
             int terminalKind = positiveTerminal ? 1 : 2;
             if (kind == terminalKind)
-            {
-                return Msg(3, "Finish the jumper on battery " + (positiveTerminal ? "+" : "-") + ".",
-                    "Keep holding the wire: one plug is in the right strip. Snap the free plug onto the battery " + (positiveTerminal ? "+" : "-") + " terminal.");
-            }
+                return WMsg("Finish the jumper wire.", "Place the loose end in the right strip.", hint);
             if (kind == 4 && key == targetKey)
-            {
-                return Msg(3, "Finish the jumper in the right strip.",
-                    "Keep holding the wire: one plug is on battery " + (positiveTerminal ? "+" : "-") + ". Snap the free plug into a free hole in the same strip as " + targetDesc + ".");
-            }
+                return WMsg("Finish the jumper wire.", "Place the loose end in the right strip.", hint);
         }
         return null;
     }
@@ -954,7 +953,8 @@ public sealed class GuidedInstructionEngine
 
     private static GuidedInstruction DescribeHeldWire(Context c, WireInfo held, bool posOK, bool negOK,
         string posDesc, string negDesc, string posKey, string negKey, string sharedKey,
-        Node battPos, Node battNeg, Node posTarget, Node negTarget)
+        Node battPos, Node battNeg, Node posTarget, Node negTarget,
+        GuidedDiagramHint posHint, GuidedDiagramHint negHint)
     {
         int kindA = EndKind(held.A, c.Breadboard, out string keyA);
         int kindB = EndKind(held.B, c.Breadboard, out string keyB);
@@ -962,14 +962,11 @@ public sealed class GuidedInstructionEngine
         bool aSnapped = kindA != 0;
         bool bSnapped = kindB != 0;
 
-        string missingDesc = !posOK ? posDesc : negDesc;
-        string missingTerminal = !posOK ? "battery +" : "battery -";
+        GuidedDiagramHint missingHint = !posOK ? posHint : negHint;
 
         if (!aSnapped && !bSnapped)
-        {
-            return Msg(3, "Hold the jumper wire and plug one end onto " + missingTerminal + ".",
-                "Snap one plug onto the " + missingTerminal + " terminal, then snap the other plug into a free hole in the same strip as " + missingDesc + ".");
-        }
+            return WMsg("Plug onto the battery " + (!posOK ? "plus" : "minus") + " terminal.",
+                "One end goes on the battery, the other into the matching strip.", missingHint);
 
         if (aSnapped != bSnapped)
         {
@@ -977,80 +974,61 @@ public sealed class GuidedInstructionEngine
             string key = aSnapped ? keyA : keyB;
 
             if (kind == 1) // battery + terminal
-            {
-                return Msg(3, "Plug the free end into the same strip as " + posDesc + ".",
-                    "One plug is already on battery +. Snap the free plug into a free hole in the same strip as " + posDesc + ".");
-            }
+                return WMsg("Plug in the free end.", "Match the strip with " + posDesc + ".", posHint);
+
             if (kind == 2) // battery - terminal
-            {
-                return Msg(3, "Plug the free end into the same strip as " + negDesc + ".",
-                    "One plug is already on battery -. Snap the free plug into a free hole in the same strip as " + negDesc + ".");
-            }
+                return WMsg("Plug in the free end.", "Match the strip with " + negDesc + ".", negHint);
+
             if (kind == 3)
-            {
-                return Msg(3, "Move this end off the other battery terminal.",
-                    "A jumper only connects the battery terminal to the breadboard. Snap the free plug into a free hole in the same strip as " + missingDesc + ".");
-            }
+                return WMsg("Move one end off the battery.", "Both ends cannot sit on the battery.", missingHint);
+
             if (kind == 4)
             {
                 if (key == posKey)
                 {
                     if (!posOK)
-                        return Msg(3, "Plug the free end onto battery +.", "One plug is already in the right strip.");
-                    return Msg(3, "Battery + is already connected.", "Let go of this wire. Next, connect battery - to " + negDesc + " with the other jumper wire.");
+                        return WMsg("Plug onto the battery plus terminal.", "This finishes the connection to the battery.", posHint);
+                    return WMsg("Connect to the battery minus terminal.", "Battery plus is already connected.", negHint);
                 }
                 if (key == negKey)
                 {
                     if (!negOK)
-                        return Msg(3, "Plug the free end onto battery -.", "One plug is already in the right strip.");
-                    return Msg(3, "Battery - is already connected.", "Let go of this wire. Next, connect battery + to " + posDesc + " with the other jumper wire.");
+                        return WMsg("Plug onto the battery minus terminal.", "This finishes the connection to the battery.", negHint);
+                    return WMsg("Connect to the battery plus terminal.", "Battery minus is already connected.", posHint);
                 }
                 if (key == sharedKey)
-                {
-                    return Msg(3, "That strip is the junction between the LED and resistor.",
-                        "Let go of the wire. Hold the placed plug for 1.5 seconds to unplug it, then move it to the same strip as " + posDesc + ".");
-                }
-                return Msg(3, "Move this jumper's breadboard end to the right strip.",
-                    "Let go of the wire. Hold the placed plug for 1.5 seconds until it releases, then plug it into a free hole in the same strip as " + missingDesc + ".");
+                    return WMsg("Move off the shared strip.", "That strip joins the LED and resistor.", missingHint);
+                return WMsg("Move the breadboard end.", "That jumper end is in the wrong strip.", missingHint);
             }
         }
 
-        // Both ends are seated while the player holds the wire: it is currently
-        // doing something, possibly the right thing. Give feedback tied to it.
+        // Both ends are seated while the player holds the wire: give feedback tied to it.
         bool hasPos = kindA == 1 || kindB == 1;
         bool hasNeg = kindA == 2 || kindB == 2;
 
         if (hasPos && hasNeg)
-        {
-            return Msg(3, "Move one end off the battery.",
-                "A jumper connects ONE battery terminal to the breadboard. Connecting battery + straight to battery - is a short circuit.");
-        }
+            return WMsg("Move one end off the battery.", "Both ends cannot sit on the battery.", posHint | negHint);
+
         if (hasPos)
         {
             string boardKey = kindA == 1 ? keyB : keyA;
             if (boardKey == posKey && posOK)
-            {
-                return Msg(3, "Battery + is already connected.", "Let go of this wire. Next, connect battery - to " + negDesc + " with the other jumper wire.");
-            }
-            return Msg(3, "This jumper on battery + is in the wrong strip.",
-                "Hold the placed plug for 1.5 seconds to unplug it, then move it into the same strip as " + posDesc + ".");
+                return WMsg("Connect to the battery minus terminal.", "Battery plus is already connected.", negHint);
+            return WMsg("Move the battery plus wire.", "Its breadboard end is in the wrong strip.", posHint);
         }
+
         if (hasNeg)
         {
             string boardKey = kindA == 2 ? keyB : keyA;
             if (boardKey == negKey && negOK)
-            {
-                return Msg(3, "Battery - is already connected.", "Let go of this wire. Next, connect battery + to " + posDesc + " with the other jumper wire.");
-            }
-            return Msg(3, "This jumper on battery - is in the wrong strip.",
-                "Hold the placed plug for 1.5 seconds to unplug it, then move it into the same strip as " + negDesc + ".");
+                return WMsg("Connect to the battery plus terminal.", "Battery minus is already connected.", posHint);
+            return WMsg("Move the battery minus wire.", "Its breadboard end is in the wrong strip.", negHint);
         }
 
         if (battPos == battNeg)
-            return Msg(3, "Separate the two battery wires.", "Wire battery + to " + posDesc + " and battery - to " + negDesc + ".");
+            return WMsg("Separate the battery wires.", "Battery plus and minus cannot share a strip.", posHint | negHint);
 
-        return Msg(3, "Move this jumper to the right terminal.",
-            "Connect " + missingTerminal + " to " + missingDesc + " instead.");
+        return WMsg("Move to a battery terminal.", "This jumper is not attached to the battery.", missingHint);
     }
 
     private static List<WireInfo> BuildWireInfos(JumperWireComponent[] wires)
@@ -1099,13 +1077,12 @@ public sealed class GuidedInstructionEngine
     {
         if (!c.Battery.isPowerOn)
         {
-            return Msg(4, "Switch the battery on: lift it off the breadboard and set it back down.",
-                "The battery powers on automatically when placed. Grab it with the trigger, lift it off the board, then release it on a free flat strip.");
+            return Msg(4, "Lift and replace the battery.", "This switches the battery back on.");
         }
 
         if (c.Led.currentState == LEDComponent.LEDState.Glowing)
         {
-            GuidedInstruction done = Msg(4, "The LED is glowing safely. Experiment complete!", "You built the circuit with a 5v battery, a 330 \u03a9 resistor, an LED and 2 jumper wires.");
+            GuidedInstruction done = Msg(4, "Experiment complete.", "The LED is glowing safely.");
             done.Completed = true;
             return done;
         }
@@ -1117,12 +1094,10 @@ public sealed class GuidedInstructionEngine
 
         if (supply > forward && estimatedCurrent < c.Led.minGlowCurrent)
         {
-            return Msg(4, "Replace the resistor with a 330 \u03a9 resistor.",
-                "Your " + FormatOhms(c.Resistor.nominalResistance) + " resistor limits the current too much for the LED to glow. Lift it out (hold trigger 1.5 s), bin it, and buy a 330 \u03a9 resistor in the shop.");
+            return Msg(4, "Use a 330 ohm resistor.", "The current resistor value is too high.");
         }
 
-        return Msg(4, "Check the circuit connections.",
-            "The battery is on, but the LED is not glowing. Make sure every part leg and jumper plug is snapped into a hole, the LED's longer leg faces the resistor, and the two jumpers link battery + and battery - to the outside legs.");
+        return Msg(4, "Check your connections.", "The battery is on, but the LED is off.");
     }
 
     // ------------------------------------------------------------------ small helpers

@@ -23,6 +23,10 @@ public class MainMenuUI : MonoBehaviour
 
     private void Awake()
     {
+        // Tilt the menu panel slightly toward the player and keep it facing them.
+        // Positive pitch leans the top edge away from the player (backward tilt).
+        WorldBillboard.AttachToAnchor("MainMenuCanvas Anchor", 6f);
+
         if (aboutOverlay != null) aboutOverlay.SetActive(false);
 
         if (sandboxButton != null) sandboxButton.onClick.AddListener(OnSandboxClicked);

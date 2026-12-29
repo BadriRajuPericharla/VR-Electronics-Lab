@@ -27,11 +27,17 @@ player's starting eye point:
 //   up      - metres above the player's eye line (negative = below)
 //   tilt    - fixed pitch tilt in degrees (negative leans the top toward the player)
 
-// Left panel = Start, Task/Assistant and Completion (same fixed spot, never shown together)
+// Left panel = Start and Completion (same fixed spot, never shown together)
 private const float LeftPanelForward = 1.55f;
 private const float LeftPanelRight   = -1.05f;
 private const float LeftPanelUp      = -0.05f;
 private const float LeftPanelTilt    = -4f;
+
+// Assistant panel = larger and shifted slightly further left to stay clear of the breadboard
+private const float AssistantForward = 1.55f;
+private const float AssistantRight   = -1.25f;
+private const float AssistantUp      = -0.05f;
+private const float AssistantTilt    = -4f;
 
 // Shop panel = fixed to the player's right, clear of the breadboard and delete bin
 private const float ShopForward = 1.50f;
@@ -58,9 +64,10 @@ or shop panel.
 **Size / scale** — same file, top constants:
 
 ```csharp
-private const float GuideCanvasW = 660f;     // canvas width in px
-private const float GuideCanvasH = 300f;     // canvas height in px
-private const float GuideScale   = 0.00112f; // world size multiplier (smaller = smaller panel)
+private const float GuideCanvasW   = 660f;     // canvas width in px
+private const float GuideCanvasH   = 300f;     // canvas height in px
+private const float AssistantScale = 0.00156f; // assistant world size multiplier (larger = clearer)
+private const float GuideScale     = 0.00112f; // warning popup world size multiplier
 ```
 
 **Typewriter speed & sound** — same file, where the labels are built:
@@ -135,38 +142,33 @@ wiring and power-on. The sandbox `Lab` scene is unaffected; the restriction live
 
 ---
 
-## 4. Start panel (circuit diagram, then fixed circuit reference)
+## 4. Start panel (simple start view, then clean whiteboard schematic)
 
-`BuildGuidedStartPanel()` uses the same fixed `LeftPanel*` anchor as the task/assistant
+`BuildGuidedStartPanel()` uses the same fixed `LeftPanel*` anchor as the completion
 panel and turns to face the player via `WorldBillboard`. It never follows the player.
 
-The panel shows:
-- a short typewriter line (`introText` in `GuidedLevelController.cs`, default
-  `"Build this series circuit on the breadboard:"`), and
-- a **circuit diagram card** built in `BuildGuidedStartPanel()`: 5 V battery with its
-  `+` / `−` terminals, jumper wire 1, 330 Ω resistor, shared breadboard strip to the
-  LED's anode (longer leg), LED cathode (shorter leg), jumper wire 2 back to battery `−`,
-  plus the short orientation tip. There is **no Skip button**.
+The panel starts with the `Start View`:
+- overline, title, a simple typewriter line (`introText` in `GuidedLevelController.cs`,
+  default `"Build a series circuit with a 5 V battery, a 330 Ω resistor, an LED and two jumper wires."`), and
+- one **Start** button. There is **no Skip button** anywhere, and no circuit preview here.
 
-**Typewriter sound** — `TypewriterEffect.cs` plays a soft tick (`UI_Click_Soft.wav`)
-while characters reveal. Tunables on the component:
-`typeClip`, `typeVolume` (default 0.07; builder uses 0.09 / 0.07 / 0.05),
-`charactersPerTick` (2), `minTickInterval` (0.045 s), `pitchJitter` (0.06).
-Speed: builder line `SetProp(introTypewriter, "charactersPerSecond", 55f);`
-
-**After Start** — the Start button hides and the panel stays visible as the circuit
-reference: it enlarges slightly (`StartPanelReferenceScale = 1.15`) and slides backward
-to the fixed `Guided Reference Anchor` while the task/assistant panel takes the left
-slot. Placement constants in `OpenLabSceneBuilder.Guided.cs`:
+**After Start** — the `Start View` clears, `Whiteboard View` appears, and the panel
+glides backward as a clean whiteboard showing **only the circuit schematic** drawn in
+deep blue ink on white: two-cell long/short battery plates (`+` / `−`, `5 V`), zigzag
+resistor (`330 Ω`), LED diode triangle with cathode bar and light arrows (`LED`), and
+the series loop wires. The assistant panel appears at the left spot once the whiteboard
+settles; the player can move and use the shop immediately. Move constants in
+`OpenLabSceneBuilder.Guided.cs`:
 ```csharp
-private const float ReferenceForward = 2.40f;
-private const float ReferenceRight   = -0.40f;
-private const float ReferenceUp      = 0.36f;
-private const float ReferenceTilt    = -5f;
-private const float StartPanelReferenceScale = 1.15f;
+private const float ReferenceForward = 4.60f; // far side of the breadboard (breadboard far edge is ~3.43 m)
+private const float ReferenceRight   = 0.54f; // centered on the breadboard center line
+private const float ReferenceUp      = 0.22f; // above the breadboard top and clear of it
+private const float ReferenceTilt    = -3f;
+private const float StartPanelReferenceScale = 1.60f;
+private const float StartPanelMoveDuration = 1.2f;
 ```
-The move takes `startPanelMoveDuration` seconds (0.7 s). On experiment completion the
-reference panel hides and the completion panel appears. Rebuild `Level01` after changing
+The move takes `startPanelMoveDuration` seconds (1.2 s). On experiment completion the
+whiteboard hides and the completion panel appears. Rebuild `Level01` after changing
 these values or the diagram layout.
 
 ---
@@ -235,6 +237,94 @@ public float edgeInset = 0.01f;       // clearance from the board edge
 The strips (channels) are computed from the four `GridRegion`s on `BreadboardManager`, so
 changing the breadboard grid automatically updates where the battery may sit. To change the
 upright pose, edit `UprightRotation` (`Quaternion.Euler(270f, 0f, 0f)`).
+
+---
+
+## 10. Yellow terminal dots on the whiteboard schematic (Level01)
+
+`GuidedDiagramHints` (`Assets/Scripts/Menu/GuidedDiagramHints.cs`, on the
+`Whiteboard View`) shows six warm yellow dots on the schematic terminals:
+**Battery +**, **Battery −**, **Resistor outer**, **Resistor inner**,
+**LED anode** and **LED cathode**. They use the same yellow as the
+guided button highlights (`Color(1f, 0.80f, 0.30f, 1f)`), with a soft pulsing
+glow and a solid circular core.
+
+Which dots light up comes from `GuidedInstructionEngine.ComputeDiagramHint()`
+and follows the live circuit plus the current instruction:
+- **Placing the battery** → Battery `+` and `−`.
+- **Placing the LED** → LED anode and cathode (two free strips); once the LED is
+  on the board, the anode is also marked as the terminal that should share a
+  strip with the resistor.
+- **Placing the resistor** → both resistor terminals and the LED anode (or the
+  LED cathode when the LED was fitted the other way round).
+- **Connecting the two jumper wires** → the pair for the current wire. Wire 1
+  marks Battery `+` with Resistor outer (or LED anode if the LED/resistor were
+  fitted the opposite way); Wire 2 marks Battery `−` with LED cathode (or
+  Resistor outer in that opposite layout). Both pairs show for swapped or
+  same-strip wiring errors.
+- Warnings, troubleshooting, the outcome view and completion hide the dots.
+
+Tunables are on the `GuidedDiagramHints` component in `Level01` (or in
+`OpenLabSceneBuilder.Guided.cs` / `GuidedDiagramHints.cs`):
+`color`, `pulseSpeed`, `minGlowAlpha`, `maxGlowAlpha`. Moving the schematic
+terminals means moving the matching `Hint Dot - ...` objects and rebuilding
+`Level01`.
+
+---
+
+## 11. Assistant voice narration (text-to-speech)
+
+`GuidedSpeechNarrator` (on `Guided Controller`) reads the live assistant text
+aloud. It is **text-to-speech narration**, not microphone speech recognition.
+The controller calls it whenever the instruction/detail changes, for warnings
+and troubleshooting, for the outcome view, and on completion; a new line
+interrupts the previous one so speech stays in sync with the screen. Switching
+**Instructions: Off** stops narration, and navigating away stops it.
+
+**Natural voice (default — sherpa-onnx + Kitten Nano)**
+On Windows (editor and player) and Android the narrator now uses a real neural
+voice instead of the OS voices:
+- Model: **Kitten Nano v0.2 (fp16)** — 24 MB ONNX, English, 8 built-in speakers.
+- Runtime: **sherpa-onnx v1.13.8** through `GuidedSherpaTts.cs` (P/Invoke).
+  - Android arm64: `Assets/Plugins/Android/libs/arm64-v8a/libsherpa-onnx-c-api.so` + `libonnxruntime.so`
+  - Windows x64: `Assets/Plugins/x86_64/sherpa-onnx-c-api.dll` + `onnxruntime.dll` + `onnxruntime_providers_shared.dll`
+- Data: `Assets/StreamingAssets/GuidedSpeech/sherpa-kitten-nano.zip`
+  (model + voices + tokens + minimal English espeak-ng-data), extracted once to
+  `Application.persistentDataPath/GuidedSpeech/sherpa/kitten`.
+- Model loading and synthesis run on worker threads (never the main thread),
+  so the VR frame rate never dips; a new line replaces the pending one.
+If the model or runtime is missing, the narrator automatically falls back to the
+OS voices below.
+
+Fallback platform paths:
+- **Windows editor / Windows player** — Windows SAPI through a hidden PowerShell
+  `System.Speech` process.
+- **Android headset** — the headset's OS `android.speech.tts.TextToSpeech` engine
+  when one is installed and working.
+- **Android headset with no OS TTS engine (e.g. Meta Quest)** — automatic
+  fallback to the bundled offline **eSpeak NG** arm64 library. Its minimal
+  English voice data is in `Assets/StreamingAssets/GuidedSpeech/espeak-ng-data.zip`
+  and is extracted once to `Application.persistentDataPath/GuidedSpeech`; PCM is
+  played through a dedicated 2D `AudioSource`. The native library is
+  `Assets/Plugins/Android/libs/arm64-v8a/libespeak-ng.so`.
+
+Tunables are on the `GuidedSpeechNarrator` component in `Level01`:
+```csharp
+speechEnabled = true; // master on/off
+speakDetails  = false; // false = speak the main line only; the detail line stays on screen (set true to read it too)
+speechRate    = 1f;   // 0.6 - 1.6
+
+useNeuralVoice  = true; // sherpa-onnx Kitten Nano neural voice
+neuralSpeakerId = 2;    // built-in speaker (0-7); 2 was picked for the lab assistant
+neuralThreads   = 2;    // CPU threads used while loading / synthesising
+```
+`GuidedLevelController.cs` normalizes symbols for speech (`5V` → "5 volt",
+`Ω` → "ohms", arrows → "to"). No network or model download is required.
+The bundled eSpeak NG fallback is GPLv3; its license is in
+`Assets/Docs/eSpeak-NG-LICENSE.txt` and the binary came from
+`https://github.com/IAmPEWTER/espeak-ng-android` (built from eSpeak NG 1.52.0).
+Keep that license/attribution with the build and observe GPLv3 obligations if
+distributing the app.
 
 ---
 

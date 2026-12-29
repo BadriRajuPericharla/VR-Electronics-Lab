@@ -27,6 +27,14 @@ public class SnappableComponent : MonoBehaviour
 
     private Vector3[] legsOriginalLocalPositions;
 
+    // The holes the green preview was showing for this frame. Using them at release
+    // guarantees the part locks onto the previewed holes even if the hand moved
+    // slightly between the preview frame and the release frame.
+    private Vector3[] _previewSnapPoints;
+    private GridRegion[] _previewRegions;
+    private string[] _previewHoleKeys;
+    private bool _hasSnapPreview;
+
 
     private void Awake()
     {
@@ -131,6 +139,26 @@ public class SnappableComponent : MonoBehaviour
         StartCoroutine(TrySnapNextFrame());
     }
 
+    private bool TrySnapWithPreview()
+    {
+        if (!_hasSnapPreview || _previewSnapPoints == null || _previewRegions == null || _previewHoleKeys == null)
+            return false;
+
+        for (int i = 0; i < legs.Length; i++)
+        {
+            if (string.IsNullOrEmpty(_previewHoleKeys[i])) return false;
+        }
+
+        // The previewed hole may have been taken by someone else in the meantime.
+        for (int i = 0; i < legs.Length; i++)
+        {
+            if (breadboardManager.IsHoleOccupied(_previewHoleKeys[i])) return false;
+        }
+
+        ApplySnap(_previewSnapPoints, _previewRegions, _previewHoleKeys);
+        return true;
+    }
+
 
     private IEnumerator TrySnapNextFrame()
     {
@@ -145,7 +173,13 @@ public class SnappableComponent : MonoBehaviour
         if(component != null && !component.CanSnap)
             yield break;
 
-        if (TrySnapAllLegs())
+        // Prefer the exact holes the green preview was showing; only fall back to
+        // a fresh lookup when no preview was captured.
+        bool snapped = TrySnapWithPreview();
+        if (!snapped) snapped = TrySnapAllLegs();
+        _hasSnapPreview = false;
+
+        if (snapped)
         {
             isPlaced = true;
             if (component != null)
@@ -190,24 +224,25 @@ public class SnappableComponent : MonoBehaviour
             assignedHoles.Add(pendingHoleKeys[i]);
         }
 
-        Vector3 midPoint = (pendingSnapPoints[0] + pendingSnapPoints[1]) / 2f;
+        ApplySnap(pendingSnapPoints, pendingRegions, pendingHoleKeys);
+        return true;
+    }
+
+    private void ApplySnap(Vector3[] snapPoints, GridRegion[] regions, string[] holeKeys)
+    {
+        Vector3 midPoint = (snapPoints[0] + snapPoints[1]) / 2f;
         midPoint += Vector3.up * componentHeightOffset;
         transform.position = midPoint;
         transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
 
-        
-
-
-        for (int i = 0;i < legs.Length; i++)
+        for (int i = 0; i < legs.Length; i++)
         {
-            legs[i].transform.position = pendingSnapPoints[i];
+            legs[i].transform.position = snapPoints[i];
             legs[i].isSnapped = true;
-            legs[i].snappedRegion = pendingRegions[i];
-            legs[i].occupiedHoleKey = pendingHoleKeys[i];
-            breadboardManager.OccupyHole(pendingHoleKeys[i]);
+            legs[i].snappedRegion = regions[i];
+            legs[i].occupiedHoleKey = holeKeys[i];
+            breadboardManager.OccupyHole(holeKeys[i]);
         }
-
-        return true;
     }
 
 
@@ -222,12 +257,14 @@ public class SnappableComponent : MonoBehaviour
         HashSet<string> targetedHoles = new HashSet<string>();
 
         Vector3[] snapPoints = new Vector3[legs.Length];
+        GridRegion[] snapRegions = new GridRegion[legs.Length];
+        string[] snapHoleKeys = new string[legs.Length];
         bool[] isLegValid = new bool[legs.Length];
         bool allLegsValid = true;
 
         for(int i = 0; i <legs.Length; i++)
         {
-            if (breadboardManager.TryGetSnapPoint(legs[i].transform.position, out Vector3 snapPoint, out _, out string holekey) && component.CanSnap)
+            if (breadboardManager.TryGetSnapPoint(legs[i].transform.position, out Vector3 snapPoint, out GridRegion snapRegion, out string holekey) && component.CanSnap)
             {
                 if (targetedHoles.Contains(holekey))
                 {
@@ -239,6 +276,8 @@ public class SnappableComponent : MonoBehaviour
                     isLegValid[i] = true;
                     targetedHoles.Add(holekey);
                     snapPoints[i] = snapPoint;
+                    snapRegions[i] = snapRegion;
+                    snapHoleKeys[i] = holekey;
                 }
             }
             else
@@ -248,10 +287,27 @@ public class SnappableComponent : MonoBehaviour
             }
         }
 
+        _hasSnapPreview = allLegsValid;
         if (allLegsValid)
-            for(int i = 0;i <legs.Length;i++) snapVisualizers[i].Show(snapPoints[i]);
+        {
+            if (_previewSnapPoints == null || _previewSnapPoints.Length != legs.Length)
+            {
+                _previewSnapPoints = new Vector3[legs.Length];
+                _previewRegions = new GridRegion[legs.Length];
+                _previewHoleKeys = new string[legs.Length];
+            }
+            for (int i = 0; i < legs.Length; i++)
+            {
+                _previewSnapPoints[i] = snapPoints[i];
+                _previewRegions[i] = snapRegions[i];
+                _previewHoleKeys[i] = snapHoleKeys[i];
+                snapVisualizers[i].Show(snapPoints[i]);
+            }
+        }
         else
+        {
             for (int i = 0; i < legs.Length; i++) snapVisualizers[i].Hide();
+        }
 
     }
 
